@@ -4,11 +4,11 @@ import { Thumbnail } from "../canvas/PagesPanel";
 import { archiveSemester, downloadNotebook, freeSemester, recoverable, recoverNotebook, unarchiveSemester } from "../backup/archive";
 import { BackupLine } from "../backup/BackupLine";
 import { db, type Notebook, type Page } from "../db";
-import { loadConfig, type NotebookCard } from "../review/api";
+import { deleteNotebookCopy, loadConfig, type NotebookCard } from "../review/api";
 import { ImportError, importNotebookFile } from "../export/notebook";
 import {
   createNotebook, createSemester, createSubject, deleteNotebook, deleteSemester, deleteSubject,
-  moveNotebook, rename, TEMPLATES,
+  moveNotebook, rename, setTemplate, TEMPLATES,
 } from "./actions";
 
 /** Width of a notebook cover, in CSS px: big enough to recognise the first page and to hit with a finger. */
@@ -124,7 +124,7 @@ export function Library({ onOpen, onErrors, onSearch, onError }: Props) {
   const pagesOf = new Map<string, Page[]>();
   for (const page of data.pages) pagesOf.set(page.notebook_id, [...(pagesOf.get(page.notebook_id) ?? []), page]);
   const askDelete = (what: string, action: () => Promise<unknown>) => {
-    if (window.confirm(`¿Borrar ${what}? Se borran también todas sus notas y no se puede deshacer.`)) void guard(action());
+    if (window.confirm(`¿Borrar ${what}? Se borran de este iPad todas sus notas, revisiones y gráficas, y no se puede deshacer.${loadConfig().url ? " Si el servidor tenía copia, ahí se queda." : ""}`)) void guard(action());
   };
 
   return (
@@ -155,6 +155,12 @@ export function Library({ onOpen, onErrors, onSearch, onError }: Props) {
                     <div id={`subject-${subject.id}`} popover="auto" className="menu sheet">
                       <p>{subject.name}</p>
                       <button type="button" popoverTarget={`subject-${subject.id}`} popoverTargetAction="hide" onClick={() => askRename("subject", subject.id, subject.name)}>Cambiar nombre</button>
+                      <label>
+                        Se revisa como
+                        <select value={subject.template} onChange={(e) => void guard(setTemplate(subject.id, e.target.value))}>
+                          {TEMPLATES.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+                        </select>
+                      </label>
                       <button type="button" className="danger" popoverTarget={`subject-${subject.id}`} popoverTargetAction="hide" onClick={() => askDelete(`la materia ${subject.name}`, () => deleteSubject(subject.id))}>Borrar materia</button>
                     </div>
                   </header>
@@ -270,12 +276,27 @@ export function Library({ onOpen, onErrors, onSearch, onError }: Props) {
                   disabled={!!working}
                   onClick={() =>
                     void job("Recuperando", async () => {
-                      await recoverNotebook(loadConfig(), card);
+                      const { reviews } = await recoverNotebook(loadConfig(), card);
+                      if (reviews === null) onError("El cuaderno volvió, pero no pude traer sus revisiones. Siguen en el servidor: las encuentras con Buscar.");
                       setLost((now) => now?.filter((c) => c.id !== card.id) ?? null);
                     })
                   }
                 >
                   Recuperar
+                </button>
+                <button
+                  type="button"
+                  className="quiet danger"
+                  disabled={!!working}
+                  onClick={() => {
+                    if (!window.confirm(`¿Borrar del servidor la copia de «${card.title}»? Este iPad no la tiene: se pierde para siempre.`)) return;
+                    void job("Borrando la copia", async () => {
+                      await deleteNotebookCopy(loadConfig(), card.id);
+                      setLost((now) => now?.filter((c) => c.id !== card.id) ?? null);
+                    });
+                  }}
+                >
+                  Borrar
                 </button>
               </li>
             ))}

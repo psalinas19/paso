@@ -10,6 +10,8 @@ them.
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 from app.config import PROMPTS_DIR
 from app.llm.base import ChatTurn, PromptSpec
 from app.schemas import Explanation, Hint, Solution, Step, VerificationResult
@@ -23,6 +25,12 @@ MAX_MESSAGE_CHARS = 4000
 #: Turns of the conversation sent back each time. Older ones stay stored and
 #: shown; they just stop being re-read (and paid for) on every question.
 MAX_TURNS = 30
+#: Attached selections sent back each time, newest first: each one is an image
+#: to pay for again on every question.
+MAX_IMAGES = 3
+#: Put before a question that carries a selection, so the model does not take it
+#: for the page the review is about.
+ATTACHED = "(Adjunto otra selección de mi libreta: es la imagen de este mensaje.)"
 
 
 def build_prompt(subject: SubjectConfig) -> PromptSpec:
@@ -73,4 +81,14 @@ def recent(turns: list[ChatTurn]) -> list[ChatTurn]:
     kept = turns[-MAX_TURNS:]
     while kept and kept[0].role != "user":
         kept = kept[1:]
+    spare = MAX_IMAGES
+    for index in range(len(kept) - 1, -1, -1):
+        turn = kept[index]
+        if turn.image is None:
+            continue
+        if spare:
+            kept[index] = replace(turn, content=f"{ATTACHED}\n{turn.content}")
+            spare -= 1
+        else:
+            kept[index] = replace(turn, image=None)
     return kept

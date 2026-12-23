@@ -63,5 +63,16 @@ api "http://localhost:$PORT/api/notebooks" | grep -q '"title":"Tarea 3"'
 api "http://localhost:$PORT/api/notebooks/$NOTEBOOK" | grep -q '"paso-notebook"'
 api "http://localhost:$PORT/api/notebooks" | grep -q '"semester_name":"2026-2"'
 
+echo "6. Restaura otra vez, ahora desde una consola de root (así entra 'fly ssh console')"
+docker exec -u root -w / paso-prueba sh -c \
+  'respaldo create && respaldo restore "$(ls -t /backups/paso-*.tar.gz | head -1)" --force'
+docker restart paso-prueba >/dev/null
+for _ in $(seq 1 60); do curl -fsS "http://localhost:$PORT/api/ping" >/dev/null 2>&1 && break; sleep 1; done
+# El API no es root: tiene que poder escribir en lo que root dejó, y seguir respaldando.
+api -X PUT "http://localhost:$PORT/api/notebooks/$NOTEBOOK?semester=2027-1" \
+  -H "Content-Type: application/json" \
+  -d '{"format":"paso-notebook","format_version":1,"notebook":{"id":"'$NOTEBOOK'","title":"Tarea 4"},"pages":[]}' >/dev/null
+docker exec paso-prueba respaldo create
+
 echo
-echo "BIEN: el servidor se borró y volvió desde el respaldo externo."
+echo "BIEN: el servidor se borró y volvió desde el respaldo externo, y sigue funcionando."

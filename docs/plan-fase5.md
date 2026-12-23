@@ -1,6 +1,6 @@
 # Plan de la Fase 5: despliegue
 
-**Fecha:** 2026-11-15 · **Estado:** construido todo lo que no depende de elegir hosting. **Falta tu decisión de hosting y desplegarlo con tus cuentas**: yo no puedo hacerlo desde aquí (no tengo tu clave de Anthropic ni tus cuentas, y así debe ser).
+**Fecha:** 2026-11-15 · **Estado:** construida. **Desplegada en Fly.io** el 2026-11-16 (`write-pakal`, Dallas). Falta el almacenamiento externo de los respaldos (R2) y probarla desde el iPad.
 
 ## Qué pide el SPEC (§10 y §5)
 

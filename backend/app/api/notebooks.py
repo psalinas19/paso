@@ -68,6 +68,16 @@ def _name(value: Any) -> str:
     return str(value).strip()[:MAX_NAME_CHARS] if isinstance(value, str) else ""
 
 
+def pages_of_copy(folder: Path, notebook_id: str) -> set[str]:
+    """Ids of the pages in the server's copy of a notebook; 404 if there is none."""
+    path = folder / f"{notebook_id}.paso.json"
+    if not NOTEBOOK_ID.fullmatch(notebook_id) or not path.is_file():
+        raise HTTPException(404, "Ese cuaderno no existe en el servidor.")
+    pages = json.loads(path.read_text(encoding="utf-8"))["pages"]
+    ids = (page.get("page", {}).get("id") for page in pages)
+    return {page_id for page_id in ids if isinstance(page_id, str)}
+
+
 def add_notebook_routes(app: FastAPI, Db, auth: list, folder: Path) -> None:
     """Register the notebook backups. They live as files under `folder`."""
     folder.mkdir(parents=True, exist_ok=True)

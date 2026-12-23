@@ -62,8 +62,8 @@ export interface ReviewActions {
   onHint(): Promise<void>;
   onExplain(): Promise<void>;
   onSolve(): Promise<void>;
-  /** Ask the tutor; `onText` receives the answer so far as it arrives. */
-  onChat(message: string, onText: (soFar: string) => void): Promise<void>;
+  /** Ask the tutor; `onText` receives the answer so far as it arrives. `attach` sends the lasso selection along. */
+  onChat(message: string, onText: (soFar: string) => void, attach: boolean): Promise<void>;
   /** The error bank: keep a step as a mistake of mine, reclassify it, take it back out. Free. */
   onSaveError(stepId: string): Promise<void>;
   onChangeError(id: number, change: { error_type?: string | null; topic?: string | null; resolved?: boolean }): Promise<void>;
@@ -160,7 +160,8 @@ function suggestions(review: Review): string[] {
 }
 
 /** The conversation about this review (SPEC 6.5). Everything the tutor says here is the model's word. */
-function Chat({ review, onChat }: { review: Review; onChat: ReviewActions["onChat"] }) {
+function Chat({ review, onChat, hasSelection }: { review: Review; onChat: ReviewActions["onChat"]; hasSelection: boolean }) {
+  const [attach, setAttach] = useState(false);
   const [draft, setDraft] = useState("");
   const [pending, setPending] = useState<{ question: string; answer: string } | null>(null);
   const [error, setError] = useState("");
@@ -171,8 +172,11 @@ function Chat({ review, onChat }: { review: Review; onChat: ReviewActions["onCha
     setError("");
     setDraft("");
     setPending({ question: text, answer: "" });
-    onChat(text, (answer) => setPending({ question: text, answer })).then(
-      () => setPending(null),
+    onChat(text, (answer) => setPending({ question: text, answer }), attach && hasSelection).then(
+      () => {
+        setPending(null);
+        setAttach(false);
+      },
       (e: Error) => {
         // The question goes back in the box: nothing was stored, nothing is lost.
         setError(e.message);
@@ -187,7 +191,7 @@ function Chat({ review, onChat }: { review: Review; onChat: ReviewActions["onCha
       <p className="muted">Lo que responde es del modelo y puede equivocarse. Cada pregunta cuesta unos centavos.</p>
       <ol className="talk">
         {messages.map((m, i) => (
-          <li key={i} className={m.role}>{m.role === "user" ? <p>{m.content}</p> : <Markdown source={m.content} />}</li>
+          <li key={i} className={m.role}>{m.role === "user" ? <p>{m.content}{m.attached && <small>Con una selección de la hoja</small>}</p> : <Markdown source={m.content} />}</li>
         ))}
         {pending && <li className="user"><p>{pending.question}</p></li>}
         {pending && <li className="assistant">{pending.answer ? <Markdown source={pending.answer} /> : <p className="muted">Pensando…</p>}</li>}
@@ -205,6 +209,14 @@ function Chat({ review, onChat }: { review: Review; onChat: ReviewActions["onCha
         }}
       >
         <textarea value={draft} rows={2} placeholder="Escribe tu pregunta…" aria-label="Tu pregunta" disabled={!!pending} onChange={(e) => setDraft(e.target.value)} />
+        {hasSelection ? (
+          <label className="attach">
+            <input type="checkbox" checked={attach} disabled={!!pending} onChange={(e) => setAttach(e.target.checked)} />
+            Mostrarle lo que tengo seleccionado
+          </label>
+        ) : (
+          <p className="muted">Para mostrarle otra parte de la hoja, selecciónala con el lazo.</p>
+        )}
         <button type="submit" className="primary" disabled={!!pending || !draft.trim()}>Enviar</button>
       </form>
     </section>
@@ -394,7 +406,7 @@ function Help({ review, doubtful, actions }: { review: Review; doubtful: boolean
   );
 }
 
-export function Result({ review, actions, bank }: { review: Review; actions?: ReviewActions; bank?: BankView }) {
+export function Result({ review, actions, bank, hasSelection = false }: { review: Review; actions?: ReviewActions; bank?: BankView; hasSelection?: boolean }) {
   const [editing, setEditing] = useState<string | null>(null);
   const verdicts = new Map(review.verification.steps.map((v) => [v.step_id, v]));
   const corrected = new Set(review.corrected ?? []);
@@ -471,7 +483,7 @@ export function Result({ review, actions, bank }: { review: Review; actions?: Re
       {/* A review read back from the backend carries no running cost: say nothing rather than "0". */}
       {(actions || review.cost_usd > 0) && (
         <p className="muted cost">
-          Esta revisión: {review.cost_usd.toFixed(3)} USD · Mes: {review.month_spend_usd.toFixed(2)} de{" "}
+          {review.cost_usd > 0 && `Esta revisión: ${review.cost_usd.toFixed(3)} USD · `}Mes: {review.month_spend_usd.toFixed(2)} de{" "}
           {review.budget_usd.toFixed(2)} USD
         </p>
       )}
@@ -485,14 +497,14 @@ export function Result({ review, actions, bank }: { review: Review; actions?: Re
         Exportar a LaTeX
       </button>
       {actions && !locked ? (
-        <Chat key={`chat-${review.id}`} review={review} onChat={actions.onChat} />
+        <Chat key={`chat-${review.id}`} review={review} onChat={actions.onChat} hasSelection={hasSelection} />
       ) : (
         !!review.chat?.length && (
           <section className="chat" aria-label="Chat con el tutor">
             <h3>Lo que preguntaste</h3>
             <ol className="talk">
               {review.chat.map((m, i) => (
-                <li key={i} className={m.role}>{m.role === "user" ? <p>{m.content}</p> : <Markdown source={m.content} />}</li>
+                <li key={i} className={m.role}>{m.role === "user" ? <p>{m.content}{m.attached && <small>Con una selección de la hoja</small>}</p> : <Markdown source={m.content} />}</li>
               ))}
             </ol>
           </section>
@@ -568,7 +580,7 @@ function History({ notebookId, onOpen }: { notebookId: string; onOpen: (review: 
 }
 
 /** A review with the backend at hand: adds what the error bank holds about it. */
-function LiveResult({ review, actions }: { review: Review; actions: ReviewActions }) {
+function LiveResult({ review, actions, hasSelection }: { review: Review; actions: ReviewActions; hasSelection: boolean }) {
   const saved = useLiveQuery(() => db.errors.where("check_id").equals(review.id).toArray(), [review.id]) ?? [];
   const taxonomy = useTaxonomy();
   // The exercise as it stands now: another review of the same page may have decided it since.
@@ -576,12 +588,14 @@ function LiveResult({ review, actions }: { review: Review; actions: ReviewAction
   const round = useLiveQuery(() => (attempted ? db.practice.get(attempted.session_id) : undefined), [attempted?.session_id]);
   const current = round?.exercises.find((e) => e.id === attempted?.id);
   const live = review.practice && current ? { ...review, practice: { ...review.practice, exercise: current } } : review;
-  return <Result review={live} actions={actions} bank={{ saved, taxonomy }} />;
+  return <Result review={live} actions={actions} bank={{ saved, taxonomy }} hasSelection={hasSelection} />;
 }
 
 /** Side panel: what the model read, step by step, and what the verifier says about each. */
-export function ReviewPanel({ state, notebookId, actions, onSendQueued, onOpen, onClose }: {
+export function ReviewPanel({ state, hasSelection, notebookId, actions, onSendQueued, onOpen, onClose }: {
   state: ReviewState;
+  /** Something is selected with the lasso: the chat can be shown it. */
+  hasSelection: boolean;
   notebookId: string;
   actions: ReviewActions;
   onSendQueued: (item: QueuedReview) => Promise<Review>;
@@ -600,7 +614,7 @@ export function ReviewPanel({ state, notebookId, actions, onSendQueued, onOpen, 
         </p>
       )}
       {state.kind === "error" && <p className="bad" role="alert">{state.message}</p>}
-      {state.kind === "result" && <LiveResult review={state.review} actions={actions} />}
+      {state.kind === "result" && <LiveResult review={state.review} actions={actions} hasSelection={hasSelection} />}
       {state.kind === "queued" && (
         <p role="status">
           {state.reason} La guardé en la cola: {state.pending === 1 ? "hay una revisión en espera" : `hay ${state.pending} revisiones en espera`}.

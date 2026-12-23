@@ -5,7 +5,9 @@
 import Dexie from "dexie";
 import { db, loadPages, type Notebook } from "../db";
 import { restoreNotebook } from "../export/notebook";
-import { getNotebook, listNotebooks, type BackendConfig, type NotebookCard } from "../review/api";
+import { toReview } from "../review/queue";
+import { boxOf, unionBox } from "../strokes/geometry";
+import { getNotebook, getNotebookChecks, listNotebooks, type BackendConfig, type NotebookCard } from "../review/api";
 import { uploadNotebook } from "./sync";
 
 async function notebooksOf(semesterId: string): Promise<Notebook[]> {
@@ -89,9 +91,10 @@ export async function recoverable(config: BackendConfig): Promise<NotebookCard[]
 /**
  * Recover a notebook this iPad does not have: it lands in a semester and a
  * subject with the names the server filed it under (created if missing), with
- * the same ids it always had.
+ * the same ids it always had. Its reviews come back with it, marks and chats
+ * included; `reviews` is null when the notebook came back but they could not.
  */
-export async function recoverNotebook(config: BackendConfig, card: NotebookCard): Promise<string> {
+export async function recoverNotebook(config: BackendConfig, card: NotebookCard): Promise<{ id: string; reviews: number | null }> {
   const data = (await getNotebook(config, card.id)) as { subject?: { template?: string } | null } | null;
   const semesterName = card.semester_name || "Recuperado", subjectName = card.subject_name || "Recuperado";
   const template = typeof data?.subject?.template === "string" ? data.subject.template : "generic";
@@ -111,5 +114,26 @@ export async function recoverNotebook(config: BackendConfig, card: NotebookCard)
     await db.notebooks.put({ id: card.id, subject_id: subject.id, title: card.title, position: (siblings.at(-1)?.position ?? -1) + 1, evicted: true });
   });
   await restoreNotebook(data, card.id);
-  return card.id;
+  return { id: card.id, reviews: await recoverReviews(config, card.id).catch(() => null) };
+}
+
+/** Bring back the reviews made on a notebook's pages. One already here is newer than the server's: it stays. */
+async function recoverReviews(config: BackendConfig, notebookId: string): Promise<number> {
+  const stored = await getNotebookChecks(config, notebookId);
+  let brought = 0;
+  for (const { check, page_id, strokes, created_at, chat } of stored) {
+    if (await db.reviews.get(check.id)) continue;
+    const box = unionBox(strokes.map((s) => boxOf(s.points, s.size / 2)));
+    await db.reviews.put({
+      ...toReview(check, { notebookId, pageId: page_id, box, strokes }),
+      created_at: Date.parse(created_at) || Date.now(),
+      corrected: check.corrected ?? [],
+      hint: check.hint ?? null,
+      explanation: check.explanation ?? null,
+      solution: check.solution ?? null,
+      chat,
+    });
+    brought += 1;
+  }
+  return brought;
 }

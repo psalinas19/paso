@@ -226,3 +226,28 @@ def test_a_cut_off_or_refused_chat_answer_says_so():
     assert "se cortó" in text[-1] and len(usage) == 1
     with pytest.raises(ProviderError):
         chat_with(FakeStream(["no"], stop_reason="refusal"))
+
+
+def test_an_attached_selection_travels_with_its_own_question():
+    from app.llm.base import ChatTurn
+
+    stream = FakeStream(["ok"])
+
+    def start(**request):
+        stream.request = request
+        return stream
+
+    client = SimpleNamespace(messages=SimpleNamespace(stream=start))
+    page = PreparedImage(data=b"page", media_type="image/png", width=1, height=1)
+    other = PreparedImage(data=b"other", media_type="image/png", width=1, height=1)
+    turns = [ChatTurn("user", "a"), ChatTurn("assistant", "b"), ChatTurn("user", "c", other)]
+
+    list(AnthropicProvider("claude-sonnet-5-5", client=client).chat(PROMPT, "estado", turns, page))
+
+    sent = stream.request["messages"]
+    assert [[b["type"] for b in m["content"]] for m in sent] == [
+        ["image", "text"],
+        ["text"],
+        ["image", "text"],
+    ]
+    assert sent[0]["content"][0] != sent[2]["content"][0]

@@ -19,6 +19,12 @@ COPY alembic.ini ./
 COPY migrations ./migrations
 COPY app ./app
 
+# `respaldo list`, `respaldo restore ...` from any console into the server,
+# wherever it opens and whatever its PATH is.
+RUN printf '#!/bin/sh\ncd /srv/backend && exec .venv/bin/python -m app.backup "$@"\n' \
+        > /usr/local/bin/respaldo \
+    && chmod 755 /usr/local/bin/respaldo
+
 # Not root: a bug in the API should not own the machine. /data and /backups are
 # the only places it writes; mount volumes there.
 RUN useradd --system --uid 10001 --home /srv/backend paso \

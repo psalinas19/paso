@@ -1,4 +1,4 @@
-# SPEC — "Paso" (nombre provisional)
+# SPEC — "Write" (antes "Paso")
 Libreta inteligente para iPad que revisa, corrige y explica desarrollos de ingeniería escritos a mano.
 
 > **Instrucciones para Claude Code:** lee este documento completo antes de escribir código. Trabaja **una fase a la vez** (sección 10). Al iniciar cada fase, presenta un plan y espera mi aprobación. Al terminarla, detente y dame instrucciones concretas para probarla en mi iPad. No agregues funciones fuera del alcance (sección 3) sin preguntarme.

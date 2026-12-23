@@ -1,12 +1,15 @@
 // Everything that creates, renames, reorders or deletes library data.
 // Deletes cascade inside one transaction: either all of it goes or none.
 import Dexie from "dexie";
+import { forget, markPending } from "../backup/sync";
 import { db, loadPages, type Notebook, type Page } from "../db";
 
 export const TEMPLATES = [
   { id: "generic", name: "Genérica" },
   { id: "ed", name: "Ecuaciones Diferenciales" },
   { id: "circuitos1", name: "Circuitos Eléctricos I" },
+  { id: "dinamica", name: "Dinámica" },
+  { id: "metodos", name: "Métodos Numéricos" },
 ];
 
 const slugify = (name: string) =>
@@ -47,18 +50,33 @@ export function createSubject(semesterId: string, name: string, template: string
   });
 }
 
-export function rename(kind: "semester" | "subject" | "notebook", id: string, name: string) {
-  if (kind === "semester") return db.semesters.update(id, { name });
-  if (kind === "subject") return db.subjects.update(id, { name, slug: slugify(name) });
-  return db.notebooks.update(id, { title: name });
+export async function rename(kind: "semester" | "subject" | "notebook", id: string, name: string) {
+  if (kind === "semester") await db.semesters.update(id, { name });
+  else if (kind === "subject") await db.subjects.update(id, { name, slug: slugify(name) });
+  else await db.notebooks.update(id, { title: name });
+  // The server files each notebook under these three names.
+  const subjects = kind === "semester" ? await db.subjects.where("semester_id").equals(id).primaryKeys() : [id];
+  const notebooks = kind === "notebook" ? [id] : await db.notebooks.filter((n) => subjects.includes(n.subject_id)).primaryKeys();
+  for (const notebook of notebooks) markPending(notebook);
 }
+
+/** Change how the notebooks of a subject are read and checked from now on. Saved reviews stay as they are. */
+export function setTemplate(subjectId: string, template: string) {
+  return db.subjects.update(subjectId, { template });
+}
+
+/** Everything that belongs to a notebook and means nothing without it. */
+const NOTEBOOK_TABLES = [db.notebooks, db.pages, db.strokes, db.reviews, db.queue, db.plots, db.practice];
 
 async function removeNotebook(id: string) {
   for (const page of await loadPages(id)) {
     await strokesOf(page.id).delete();
     await db.pages.delete(page.id);
   }
+  // This iPad's copies: the reviews themselves stay on the server, where the search still finds them.
+  for (const table of [db.reviews, db.queue, db.plots, db.practice]) await table.where("notebook_id").equals(id).delete();
   await db.notebooks.delete(id);
+  forget(id);
 }
 
 async function removeSubject(id: string) {
@@ -67,15 +85,15 @@ async function removeSubject(id: string) {
 }
 
 export function deleteNotebook(id: string) {
-  return db.transaction("rw", db.notebooks, db.pages, db.strokes, () => removeNotebook(id));
+  return db.transaction("rw", NOTEBOOK_TABLES, () => removeNotebook(id));
 }
 
 export function deleteSubject(id: string) {
-  return db.transaction("rw", db.subjects, db.notebooks, db.pages, db.strokes, () => removeSubject(id));
+  return db.transaction("rw", [db.subjects, ...NOTEBOOK_TABLES], () => removeSubject(id));
 }
 
 export function deleteSemester(id: string) {
-  return db.transaction("rw", [db.semesters, db.subjects, db.notebooks, db.pages, db.strokes], async () => {
+  return db.transaction("rw", [db.semesters, db.subjects, ...NOTEBOOK_TABLES], async () => {
     for (const subject of await db.subjects.where("semester_id").equals(id).toArray()) await removeSubject(subject.id);
     await db.semesters.delete(id);
   });

@@ -61,9 +61,20 @@ Fase 5 del SPEC (§10) y lo que el §5 daba por hecho y no existía: que el serv
 
 - Varios dispositivos escribiendo el mismo cuaderno (fuera del alcance, SPEC §3).
 - Historial de versiones de un cuaderno a la vista: existe en los respaldos diarios, no en la app.
-- Borrar copias del servidor desde la app: existe la ruta, no el botón.
 - Cifrar los respaldos antes de subirlos: `rclone crypt` lo permite por configuración; no se activó.
 
 ## Sin comprobar
 
 El despliegue en Fly, la subida a R2 con credenciales reales y el certificado de Caddy. Los comandos de la guía están escritos de memoria.
+
+## Ampliación (2026-12-23)
+
+**Lo que se escribe desde una consola de root se entrega al dueño de los datos** (`_hand_over`). `fly ssh console` entra como root y el API no lo es: restaurar siguiendo la guía dejaba la base en solo lectura y el archivo de estado bloqueaba el respaldo diario. Se encontró antes de que nadie lo hiciera; la prueba de restauración ya cubre ese camino.
+
+**`respaldo` es un comando dentro de la imagen**, para no depender de en qué carpeta abre la consola. La guía restaura **por nombre**: con comodín fallaba en cuanto había dos respaldos, y «el más nuevo» del almacenamiento externo puede ser el del propio servidor.
+
+**Un cuaderno recuperado trae sus revisiones** (`GET /api/notebooks/{id}/checks`). No se guardaba a qué cuaderno pertenece una revisión; se deduce de la página que traen sus trazos.
+
+**Las imágenes se buscan también por su nombre:** la base guarda rutas completas, y al pasar de la laptop al servidor ya no existen.
+
+**Borrar un cuaderno en el iPad se lleva sus revisiones, cola, gráficas y repasos locales**; antes quedaban huérfanos. En el servidor no se borra nada, salvo con el botón *Borrar* de «Recuperar del servidor».

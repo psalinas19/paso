@@ -18,7 +18,8 @@ import time
 import uuid
 from collections.abc import Iterator
 from contextlib import asynccontextmanager
-from pathlib import Path
+from datetime import UTC, datetime
+from pathlib import Path, PureWindowsPath
 from typing import Annotated
 
 from fastapi import Depends, FastAPI, Form, Header, HTTPException, UploadFile
@@ -30,7 +31,7 @@ from sqlmodel import Session, func, select
 
 from app.api.common import UsageSummary
 from app.api.errors import ErrorOut, add_error_routes, entries_of, follow_correction
-from app.api.notebooks import add_notebook_routes
+from app.api.notebooks import add_notebook_routes, pages_of_copy
 from app.api.practice import (
     EXAM_LOCKED,
     Core,
@@ -59,7 +60,7 @@ from app.db import (
     month_spend,
     month_start,
 )
-from app.llm.base import ChatTurn, LLMProvider, ProviderError
+from app.llm.base import ChatTurn, LLMProvider, PreparedImage, ProviderError
 from app.recognition.image import prepare_image
 from app.recognition.service import recognize
 from app.schemas import (
@@ -94,6 +95,8 @@ MAX_UPLOAD_BYTES = 8 * 1024 * 1024
 class ChatLine(BaseModel):
     role: str
     content: str
+    #: The question came with a selection of the page.
+    attached: bool = False
 
 
 class ChatHistory(BaseModel):
@@ -159,6 +162,31 @@ class CheckResponse(BaseModel):
     model_seconds: float = 0.0
     verify_seconds: float = 0.0
     usage: UsageSummary
+
+
+class StoredCheck(BaseModel):
+    """A review with what the notebook needs to put it back on its page."""
+
+    check: CheckResponse
+    page_id: str
+    strokes: list[dict]
+    created_at: datetime
+    chat: list[ChatLine]
+
+
+class NotebookChecks(BaseModel):
+    checks: list[StoredCheck]
+
+
+def strokes_of(row: Check) -> list[dict]:
+    """The ink a review was made from; empty when it was not sent or is unreadable."""
+    try:
+        strokes = json.loads(row.strokes_json or "[]")
+    except ValueError:
+        return []
+    return (
+        strokes if isinstance(strokes, list) and all(isinstance(s, dict) for s in strokes) else []
+    )
 
 
 def create_app(settings: Settings | None = None, provider: LLMProvider | None = None) -> FastAPI:
@@ -456,6 +484,36 @@ def create_app(settings: Settings | None = None, provider: LLMProvider | None = 
         db.commit()
         return PlotResponse(**found, cost_usd=round(cost, 4), usage=summary(db))
 
+    @app.get("/api/notebooks/{notebook_id}/checks", dependencies=auth)
+    def notebook_checks(db: Db, notebook_id: str) -> NotebookChecks:
+        """Every review made on the pages of a notebook the server keeps, so a
+        recovered notebook gets its reviews back and not only its ink. They are
+        matched by page: the strokes of a review say which page they were on."""
+        pages = pages_of_copy(settings.data_dir / "notebooks", notebook_id)
+        found = []
+        for row in db.exec(select(Check).order_by(Check.created_at)).all():
+            strokes = strokes_of(row)
+            if not strokes or strokes[0].get("page_id") not in pages:
+                continue
+            try:
+                body = respond(db, row, 0.0)
+            except ValueError:
+                continue  # written by a version this one cannot read: skip it, not all
+            created = row.created_at
+            found.append(
+                StoredCheck(
+                    check=body,
+                    page_id=strokes[0]["page_id"],
+                    strokes=strokes,
+                    created_at=created if created.tzinfo else created.replace(tzinfo=UTC),
+                    chat=[
+                        ChatLine(role=c.role, content=c.content, attached=bool(c.image_path))
+                        for c in conversation(db, row.id)
+                    ],
+                )
+            )
+        return NotebookChecks(checks=found)
+
     @app.get("/api/checks/{check_id}", dependencies=auth)
     def read_check(db: Db, check_id: str) -> CheckResponse:
         """A review as it stands, for a device that does not hold a copy (a search hit)."""
@@ -533,11 +591,9 @@ def create_app(settings: Settings | None = None, provider: LLMProvider | None = 
         steps, _ = current_steps(row)
         verification = VerificationResult.model_validate_json(row.verification_json)
         try:
-            picture = prepare_image(Path(row.image_path), settings.max_image_edge)
-        except (OSError, UnidentifiedImageError):
-            picture = None  # the hint still works from the transcription alone
-        try:
-            result, usage = build_hint(subject_config, steps, verification, model(effort), picture)
+            result, usage = build_hint(
+                subject_config, steps, verification, model(effort), picture_of(row)
+            )
         except ProviderError as exc:
             raise HTTPException(502, str(exc)) from exc
 
@@ -548,11 +604,19 @@ def create_app(settings: Settings | None = None, provider: LLMProvider | None = 
         db.commit()
         return respond(db, row, cost, usage.latency_ms if usage else 0)
 
-    def picture_of(row: Check):
-        try:
-            return prepare_image(Path(row.image_path), settings.max_image_edge)
-        except (OSError, UnidentifiedImageError):
-            return None  # the tutor still works from the transcription alone
+    def picture_at(path: Path | str) -> PreparedImage | None:
+        # Paths are stored whole. After moving from the laptop to the server (or
+        # restoring elsewhere) they name a folder that is not there, so look the
+        # file up by its name; PureWindowsPath splits on both kinds of slash.
+        for candidate in (Path(path), images_dir / PureWindowsPath(path).name):
+            try:
+                return prepare_image(candidate, settings.max_image_edge)
+            except (OSError, UnidentifiedImageError):
+                continue
+        return None  # the tutor still works from the transcription alone
+
+    def picture_of(row: Check) -> PreparedImage | None:
+        return picture_at(row.image_path)
 
     def verifier_for(subject_config: SubjectConfig, spent: list[float]):
         """The verifier as the tutor calls it; `spent` collects how long it took."""
@@ -645,7 +709,10 @@ def create_app(settings: Settings | None = None, provider: LLMProvider | None = 
     def chat_history(db: Db, check_id: str) -> ChatHistory:
         stored(db, check_id)
         return ChatHistory(
-            messages=[ChatLine(role=m.role, content=m.content) for m in conversation(db, check_id)]
+            messages=[
+                ChatLine(role=m.role, content=m.content, attached=bool(m.image_path))
+                for m in conversation(db, check_id)
+            ]
         )
 
     @app.post("/api/checks/{check_id}/chat", dependencies=auth)
@@ -654,8 +721,10 @@ def create_app(settings: Settings | None = None, provider: LLMProvider | None = 
         check_id: str,
         message: Annotated[str, Form()],
         effort: Annotated[str | None, Form()] = None,
+        image: UploadFile | None = None,
     ) -> StreamingResponse:
-        """Ask the tutor about this review (SPEC 6.5). The answer arrives as it
+        """Ask the tutor about this review (SPEC 6.5), optionally showing it
+        another selection of the page (`image`). The answer arrives as it
         is written, as server-sent events: `delta` with a piece of text, then
         `done` with the cost, or `error`."""
         row, subject_config = stored(db, check_id)
@@ -668,6 +737,21 @@ def create_app(settings: Settings | None = None, provider: LLMProvider | None = 
         refuse_over_budget(db)
         llm = model(effort)
 
+        # Kept only once the answer is complete, like the question it came with.
+        attached: PreparedImage | None = None
+        attachment = images_dir / f"chat-{uuid.uuid4().hex}.png"
+        if image is not None:
+            data = image.file.read(MAX_UPLOAD_BYTES + 1)
+            if len(data) > MAX_UPLOAD_BYTES:
+                raise HTTPException(
+                    413, "La imagen es demasiado grande. Selecciona una región menor."
+                )
+            attachment.write_bytes(data)
+            attached = picture_at(attachment)
+            if attached is None:
+                attachment.unlink(missing_ok=True)
+                raise HTTPException(400, "El archivo enviado no es una imagen válida.")
+
         steps, _ = current_steps(row)
         context = tutor_chat.build_context(
             steps,
@@ -677,8 +761,11 @@ def create_app(settings: Settings | None = None, provider: LLMProvider | None = 
             Solution.model_validate_json(row.solution_json) if row.solution_json else None,
         )
         turns = tutor_chat.recent(
-            [ChatTurn(m.role, m.content) for m in conversation(db, check_id)]
-            + [ChatTurn("user", message)]
+            [
+                ChatTurn(m.role, m.content, picture_at(m.image_path) if m.image_path else None)
+                for m in conversation(db, check_id)
+            ]
+            + [ChatTurn("user", message, attached)]
         )
         prompt = tutor_chat.build_prompt(subject_config)
         picture = picture_of(row)
@@ -695,12 +782,20 @@ def create_app(settings: Settings | None = None, provider: LLMProvider | None = 
                         yield sse("delta", {"text": piece})
             except ProviderError as exc:
                 # Nothing is stored: the question can simply be asked again.
+                attachment.unlink(missing_ok=True)
                 yield sse("error", {"detail": str(exc)})
                 return
             # Its own session: the request's one may be closed by the time the
             # answer has finished streaming.
             with Session(engine) as later:
-                later.add(ChatMessage(check_id=check_id, role="user", content=message))
+                later.add(
+                    ChatMessage(
+                        check_id=check_id,
+                        role="user",
+                        content=message,
+                        image_path=str(attachment) if attached else None,
+                    )
+                )
                 later.add(ChatMessage(check_id=check_id, role="assistant", content="".join(answer)))
                 cost = charge(later, "chat", usage)
                 asked = later.get(Check, check_id)

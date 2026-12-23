@@ -1656,3 +1656,53 @@ html:has(.library) body {
   flex: 1;
   overflow-wrap: anywhere;
 }
+
+/* A selection sent along with a question. */
+.chat .attach {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  font-size: 15px;
+}
+
+.chat .attach input {
+  width: 20px;
+  height: 20px;
+}
+
+.chat .talk small {
+  display: block;
+  margin-top: 4px;
+  opacity: 0.75;
+}
+
+.library .menu.sheet label {
+  display: grid;
+  gap: 4px;
+  padding: 8px 14px;
+  color: #475467;
+  font-size: 14px;
+}
+
+.library .menu.sheet select {
+  min-height: 44px;
+  font: inherit;
+  font-size: 16px;
+}
+
+/* Above the question box, on a line of its own: beside it, it squeezed the text out. */
+.chat form {
+  flex-wrap: wrap;
+}
+
+.chat form > :is(.attach, .muted) {
+  flex: 1 0 100%;
+  order: -1;
+  margin: 0;
+}
+
+.chat form textarea {
+  flex: 1 1 180px;
+  min-width: 0;
+}

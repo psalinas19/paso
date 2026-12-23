@@ -355,6 +355,19 @@ export const listNotebooks = (config: BackendConfig) => call<{ notebooks: Notebo
 
 export const getNotebook = (config: BackendConfig, id: string) => call<unknown>(config, `/api/notebooks/${encodeURIComponent(id)}`);
 
+/** A review as the server keeps it, with what is needed to put it back on its page. */
+export interface StoredCheck {
+  check: CheckResponse;
+  page_id: string;
+  strokes: import("../strokes/format").Stroke[];
+  created_at: string;
+  chat: ChatMessage[];
+}
+
+/** The reviews made on the pages of a notebook the server keeps. */
+export const getNotebookChecks = (config: BackendConfig, id: string) =>
+  call<{ checks: StoredCheck[] }>(config, `/api/notebooks/${encodeURIComponent(id)}/checks`).then((r) => r.checks);
+
 export const deleteNotebookCopy = (config: BackendConfig, id: string) =>
   call<{ ok: boolean }>(config, `/api/notebooks/${encodeURIComponent(id)}`, { method: "DELETE" });
 
@@ -416,6 +429,8 @@ export function postPlot(config: BackendConfig, image: Blob, subject: string): P
 export interface ChatMessage {
   role: "user" | "assistant";
   content: string;
+  /** The question came with another selection of the page. */
+  attached?: boolean;
 }
 
 /** One server-sent event of the chat: a piece of the answer, the closing summary, or a failure. */
@@ -459,11 +474,14 @@ export async function streamChat(
   checkId: string,
   message: string,
   onText: (soFar: string) => void,
+  /** Another selection of the page, for the tutor to look at with this question. */
+  image?: Blob,
 ): Promise<{ answer: string; cost_usd: number; usage: UsageSummary }> {
   if (!config.url || !config.token) throw new Error("Falta configurar la dirección del backend y el token en Ajustes de revisión.");
   if (!navigator.onLine) throw new Error("Sin conexión: el chat necesita internet.");
   const body = new FormData();
   body.append("message", message);
+  if (image) body.append("image", image, "selection.png");
   body.append("effort", SPEEDS.find((s) => s.id === config.speed)?.effort ?? "high");
   let response: Response;
   try {

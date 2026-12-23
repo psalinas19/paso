@@ -56,3 +56,16 @@ La causa común: **comparar un paso con el anterior solo prueba un error cuando 
 - Condiciones iniciales sobre la derivada (`y′(0) = 0`) no tienen forma en el dialecto todavía: `C₂` queda sin comprobar.
 - La nota de Laplace cambia lo que se le pide al modelo al leer en esas dos materias, y **no está medida**: el banco de pruebas sigue vacío.
 - Transformada Z, Fourier, fasores, matrices y espacio de estados no tienen comprobación propia aún.
+
+## Ampliación (2026-12-23): Dinámica y Métodos Numéricos
+
+Al agregar las dos materias que faltaban del SPEC §1, 17 desarrollos correctos típicos dieron **cuatro falsos errores**. Los cuatro quedaron como casos permanentes en `tests/developments_semester.py`.
+
+- **Ponerle nombre a una integral no es afirmar cuánto vale.** `v = ∫a dt` o `mv = ∫F dt` se juzgaban como si `v` fuera el resultado. Pasaba en todas las materias.
+- **Un despeje para iterar conserva solo una raíz.** `x² − 2x − 3 = 0 → x = √(2x+3)` es válido si lo que resuelve el nuevo resuelve el viejo; si no se puede saber, no se acusa. También en todas.
+- **`a`, `b`, `c`, `x` son variables de un ciclo:** toman otro valor en cada vuelta. Solo un iterado numerado (`x_1`) tiene un valor único, y solo contra el paso del que sale.
+- **Un método numérico aproxima.** Con `approximate_methods: true` en el YAML, un número escrito por una integral o una derivada no se compara con el valor exacto.
+
+**Lo que se ganó además:** si la función está en la hoja, la iteración de Newton-Raphson y la de punto fijo se recalculan. Solo pueden confirmar: un valor que no coincide puede ser de otro método. La tolerancia ahí es más estrecha que la del redondeo a mano, porque cerca de la convergencia cualquier valor «se parece» al anterior.
+
+**Lo que se perdió:** una cuenta mal hecha guardada en un nombre sin número (`I_T = 2.75`, luego `I_T = 3.75`) y escrita como iteración queda «no verificable». Como ecuación se sigue detectando.

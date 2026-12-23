@@ -57,6 +57,8 @@ export function CanvasView({ notebookId, startPageId, openReviewId, onError, onL
   const [pinned, setPinned] = useState(false);
   const pinnedRef = useRef(false);
   pinnedRef.current = pinned;
+  const cardRef = useRef(card);
+  cardRef.current = card;
   // Every review of this notebook: the canvas draws their marks beside the ink.
   const reviews = useLiveQuery(() => db.reviews.where("notebook_id").equals(notebookId).toArray(), [notebookId]);
   // Reviews asked for offline and still waiting to be sent.
@@ -134,6 +136,11 @@ export function CanvasView({ notebookId, startPageId, openReviewId, onError, onL
         setPinned(false);
         setCard({ mark, x, y });
       },
+      // The card stays beside its mark while the page moves (SPEC 6.4). Nothing to do, and no render, without one.
+      onView: () => {
+        const at = cardRef.current && c.markPosition(cardRef.current.mark);
+        if (at) setCard((now) => now && { ...now, ...at });
+      },
       // Writing again puts an unpinned card away: it would be in the way of the pen.
       onInk: () => {
         if (!pinnedRef.current) setCard(null);
@@ -163,10 +170,13 @@ export function CanvasView({ notebookId, startPageId, openReviewId, onError, onL
   const closeExport = useCallback(() => setExporting(false), []);
   const closeSettings = useCallback(() => setSettings(false), []);
 
-  /** Send the lasso selection to the backend and show how it was read and verified. */
-  const review = async () => {
-    const snapshot = canvas.current?.selectionSnapshot();
-    if (!snapshot) return;
+  /** Send the lasso selection, or the whole page in view, to the backend and show how it was read and verified. */
+  const review = async (wholePage = false) => {
+    const snapshot = wholePage ? canvas.current?.pageSnapshot() : canvas.current?.selectionSnapshot();
+    if (!snapshot) {
+      if (wholePage) onError("Esta página está en blanco: no hay nada que revisar.");
+      return;
+    }
     setPanel({ kind: "loading", since: Date.now() });
     const selection = { notebookId, pageId: snapshot.pageId, box: snapshot.box, strokes: snapshot.strokes };
     const slug = await subjectSlug();
@@ -251,15 +261,16 @@ export function CanvasView({ notebookId, startPageId, openReviewId, onError, onL
     onHint: () => update((r) => postHint(loadConfig(), r.id)),
     onExplain: () => update((r) => postExplain(loadConfig(), r.id)),
     onSolve: () => update((r) => postSolve(loadConfig(), r.id)),
-    onChat: async (message: string, onText: (soFar: string) => void) => {
+    onChat: async (message: string, onText: (soFar: string) => void, attach: boolean) => {
       if (panel?.kind !== "result") return;
       const asked = panel.review;
-      const reply = await streamChat(loadConfig(), asked.id, message, onText);
+      const image = attach ? await canvas.current?.selectionSnapshot()?.image : undefined;
+      const reply = await streamChat(loadConfig(), asked.id, message, onText, image);
       // Read again: the review may have gained a hint or a correction meanwhile.
       const current = (await db.reviews.get(asked.id)) ?? asked;
       const next: Review = {
         ...current,
-        chat: [...(current.chat ?? []), { role: "user", content: message }, { role: "assistant", content: reply.answer }],
+        chat: [...(current.chat ?? []), { role: "user", content: message, ...(image ? { attached: true } : {}) }, { role: "assistant", content: reply.answer }],
         cost_usd: current.cost_usd + reply.cost_usd,
         month_spend_usd: reply.usage.month_spend_usd,
         budget_usd: reply.usage.budget_usd,
@@ -279,10 +290,15 @@ export function CanvasView({ notebookId, startPageId, openReviewId, onError, onL
   /** Run a command on the page at the centre of the screen, then rebuild if it changed the pages. */
   const onPage = (action: (pageId: string) => Promise<unknown>, what: string) => () => {
     const pageId = canvas.current?.currentPageId();
-    if (pageId) void action(pageId).then(() => setRevision((r) => r + 1), failed(what));
+    if (!pageId) return;
+    void action(pageId).then(() => {
+      markPending(notebookId);
+      setRevision((r) => r + 1);
+    }, failed(what));
   };
   /** `changes` marks what alters the notebook or how it is written on: left out of an archived one. */
   const allMenu: { label: string; run: () => void; danger?: boolean; changes?: boolean }[] = [
+    { label: "Revisar la página completa", run: () => void review(true) },
     { label: "Páginas…", run: () => setPagesOpen(true) },
     { label: "Exportar…", run: () => setExporting(true) },
     { label: "Revisiones guardadas", run: () => setPanel({ kind: "history" }) },
@@ -341,7 +357,10 @@ export function CanvasView({ notebookId, startPageId, openReviewId, onError, onL
         onDuplicateSelection={() => canvas.current?.duplicateSelection()}
         onReview={() => void review()}
         onPlot={() => void plot()}
-        onBackground={() => canvas.current?.cycleBackground()}
+        onBackground={() => {
+          canvas.current?.cycleBackground();
+          markPending(notebookId);
+        }}
         onLibrary={onLibrary}
         menu={menu}
       />
@@ -408,6 +427,7 @@ export function CanvasView({ notebookId, startPageId, openReviewId, onError, onL
       {panel && (
         <ReviewPanel
           state={panel}
+          hasSelection={state.hasSelection}
           notebookId={notebookId}
           actions={{ ...actions, ...bankActions }}
           onSendQueued={(item) => sendQueued(loadConfig(), item)}

@@ -61,6 +61,8 @@ class ChatMessage(SQLModel, table=True):
     check_id: str = Field(index=True)
     role: str  # "user" or "assistant"
     content: str
+    #: A selection the student attached to this question, if any.
+    image_path: str | None = None
     created_at: datetime = Field(default_factory=_now)
 
 

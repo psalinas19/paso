@@ -200,6 +200,8 @@ class AnthropicProvider(LLMProvider):
         messages: list[dict[str, Any]] = []
         for index, turn in enumerate(turns):
             content: list[dict[str, Any]] = [{"type": "text", "text": turn.content}]
+            if turn.image is not None:
+                content.insert(0, self._image_block(turn.image))
             if index == 0 and image is not None:
                 content.insert(0, self._image_block(image))  # what the student wrote
             messages.append({"role": turn.role, "content": content})

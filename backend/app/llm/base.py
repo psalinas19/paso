@@ -98,6 +98,8 @@ class ChatTurn:
 
     role: str  # "user" or "assistant"
     content: str
+    #: A new selection of the page, attached to this question (SPEC 6.5).
+    image: PreparedImage | None = None
 
 
 @dataclass

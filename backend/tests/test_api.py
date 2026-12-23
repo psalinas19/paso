@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import json
 
 import pytest
 from fastapi.testclient import TestClient
@@ -1425,3 +1426,78 @@ def test_the_host_can_check_the_process_is_up_without_the_token(settings, provid
     bare = TestClient(create_app(settings.model_copy(update={"app_token": ""}), provider))
     assert bare.get("/api/ping").json() == {"ok": True}
     assert bare.get("/api/health").status_code == 503
+
+
+def test_a_question_can_carry_another_selection_of_the_page(client, settings, provider):
+    first = post_check(client).json()
+    folder = settings.data_dir / "images"
+
+    def ask_with(text, **extra):
+        return client.post(
+            f"/api/checks/{first['id']}/chat", headers=AUTH, data={"message": text}, **extra
+        )
+
+    picture = {"files": {"image": ("selection.png", png(), "image/png")}}
+    assert events_of(ask_with("¿Y este otro intento?", **picture))[-1][0] == "done"
+
+    _, _, turns, page = provider.chats[-1]
+    assert page is not None and turns[-1].image is not None  # the review's page, and the new one
+    assert "Adjunto otra selección" in turns[-1].content
+
+    # It stays with its question: the next one, sent without any, still shows it to the tutor.
+    ask_with("¿Entonces?")
+    turns = provider.chats[-1][2]
+    assert [t.image is not None for t in turns] == [True, False, False]
+    history = client.get(f"/api/checks/{first['id']}/chat", headers=AUTH).json()["messages"]
+    assert [m["attached"] for m in history] == [True, False, False, False]
+    assert history[0]["content"] == "¿Y este otro intento?"  # our note is not the student's words
+
+    # Only the newest few are paid for again.
+    for n in range(4):
+        ask_with(f"Otra {n}", **picture)
+    assert sum(t.image is not None for t in provider.chats[-1][2]) == 3
+
+    # A failed answer keeps nothing, and something that is not an image never reaches the model.
+    kept, calls = len(list(folder.iterdir())), provider.calls
+    bad = ask_with("¿?", files={"image": ("x.png", b"nope", "image/png")})
+    assert bad.status_code == 400 and provider.calls == calls
+    provider.fail = True
+    assert events_of(ask_with("¿?", **picture))[-1][0] == "error"
+    assert len(list(folder.iterdir())) == kept
+
+
+def test_pictures_are_found_after_the_data_moves_to_another_machine(client, settings, provider):
+    first = post_check(client).json()
+    with Session(make_engine(settings.resolved_database_url)) as db:
+        row = db.get(Check, first["id"])
+        row.image_path = f"C:\\Users\\someone\\backend\\data\\images\\{first['id']}.png"
+        db.add(row)
+        db.commit()
+
+    ask_hint(client, first["id"])
+
+    assert provider.hint_images[-1] is not None
+
+
+def test_a_recovered_notebook_gets_the_reviews_of_its_pages_back(client, provider):
+    ink = json.dumps([{"id": "s", "page_id": "p1", "points": [[1, 2, 0.5]]}])
+    elsewhere = json.dumps([{"id": "z", "page_id": "p9", "points": [[1, 2, 0.5]]}])
+    mine = post_check(client, data={"subject": "general", "strokes": ink}).json()
+    post_check(client, data={"subject": "general", "strokes": elsewhere})
+    post_check(client)  # sent without its strokes: nothing says where it was
+    say(client, mine["id"], "¿Por qué?")
+    ask_hint(client, mine["id"])
+    url = f"/api/notebooks/{NOTEBOOK}/checks"
+    assert client.get(url, headers=AUTH).status_code == 404  # not on the server yet
+    put_notebook(client)
+    calls = provider.calls
+
+    found = client.get(url, headers=AUTH).json()["checks"]
+
+    assert [c["check"]["id"] for c in found] == [mine["id"]]
+    assert found[0]["page_id"] == "p1" and found[0]["strokes"][0]["id"] == "s"
+    assert found[0]["check"]["hint"] and [m["role"] for m in found[0]["chat"]] == [
+        "user",
+        "assistant",
+    ]
+    assert provider.calls == calls and client.get(url).status_code == 401

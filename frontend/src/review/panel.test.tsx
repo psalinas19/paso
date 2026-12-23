@@ -314,3 +314,13 @@ test("exam mode keeps the helps and the chat away until an attempt is handed in"
   const handedIn = text({ ...review, practice: { exercise: practised("failed", true) } });
   for (const help of ["Pista", "Explícame", "Ver solución", "Pregúntale al tutor"]) expect(handedIn).toContain(help);
 });
+
+test("the chat can be shown another selection, and says which questions carried one", () => {
+  const talked: Review = { ...review, chat: [{ role: "user", content: "¿Y este?", attached: true }, { role: "assistant", content: "Ese sí." }] };
+  const render = (hasSelection: boolean) => renderToStaticMarkup(<Result review={talked} actions={actions} hasSelection={hasSelection} />);
+
+  expect(render(true)).toContain("Mostrarle lo que tengo seleccionado");
+  expect(render(true).match(/Con una selección de la hoja/g)).toHaveLength(1);
+  expect(render(false)).not.toContain("Mostrarle lo que tengo seleccionado");
+  expect(render(false)).toContain("selecciónala con el lazo");
+});

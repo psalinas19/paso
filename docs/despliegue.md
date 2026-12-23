@@ -118,15 +118,15 @@ Tus revisiones, el banco de errores y el gasto del mes están en `backend\data\`
 py -3.12 -m uv run python -m app.backup create
 ```
 
-2. Sube ese archivo `paso-....tar.gz` a tu bucket de R2 desde el panel de Cloudflare.
-3. En el servidor, tráelo y restáuralo. Con Fly:
+2. Sube ese archivo `paso-AAAAMMDD-HHMMSS.tar.gz` a tu bucket de R2 desde el panel de Cloudflare. **Apunta su nombre exacto**: el servidor guarda ahí también los suyos, y hay que pedir el tuyo.
+3. En el servidor, tráelo y restáuralo por su nombre. Con Fly:
 
 ```powershell
-fly ssh console -C "python -m app.backup fetch"
+fly ssh console -C "respaldo fetch paso-AAAAMMDD-HHMMSS.tar.gz"
 ```
 
 ```powershell
-fly ssh console -C "sh -c 'python -m app.backup restore /data/backups/paso-*.tar.gz --force'"
+fly ssh console -C "respaldo restore /data/backups/paso-AAAAMMDD-HHMMSS.tar.gz --force"
 ```
 
 ```powershell
@@ -140,12 +140,18 @@ docker compose stop api
 ```
 
 ```bash
-docker compose run --rm api sh -c 'python -m app.backup fetch && python -m app.backup restore /backups/paso-*.tar.gz --force'
+docker compose run --rm api respaldo fetch paso-AAAAMMDD-HHMMSS.tar.gz
+```
+
+```bash
+docker compose run --rm api respaldo restore /backups/paso-AAAAMMDD-HHMMSS.tar.gz --force
 ```
 
 ```bash
 docker compose up -d
 ```
+
+Esto **reemplaza** lo que haya en el servidor, así que hazlo antes de empezar a usarlo en serio.
 
 `--force` no borra lo que había: lo aparta a una carpeta `antes-de-restaurar-...` dentro de los respaldos.
 
@@ -159,15 +165,15 @@ Desde ese momento los cuadernos empiezan a subirse solos. En la biblioteca, la l
 
 ## Los respaldos, en corto
 
-- **Cuándo:** una vez al día, solos. También puedes pedir uno: `python -m app.backup create`.
+- **Cuándo:** una vez al día, solos. También puedes pedir uno: `respaldo create` dentro del servidor (con Fly, `fly ssh console -C "respaldo create"`).
 - **Qué llevan:** la base de datos, las imágenes de las revisiones y la copia de cada cuaderno. Son `.tar.gz` normales: se abren sin esta app.
 - **Cuánto se guarda:** todos los de 14 días, luego uno por semana durante 8 semanas, luego uno por mes durante un año. Se cambia con `BACKUP_KEEP_DAYS`, `BACKUP_KEEP_WEEKS` y `BACKUP_KEEP_MONTHS`.
-- **Ver cuáles hay:** `python -m app.backup list`.
+- **Ver cuáles hay:** `respaldo list`.
 
 ## Si el servidor se pierde
 
 1. Crea uno nuevo siguiendo la opción A o B, con las mismas variables del paso 1.
-2. Trae y restaura el respaldo más nuevo, con los comandos del apartado 2 (sin `--force` si el servidor está vacío).
+2. Mira cuáles hay con `respaldo list`, y trae y restaura el más nuevo con los comandos del apartado 2.
 3. Arranca. La base de datos se pone al día sola.
 
 Esto está probado con la imagen real: `deploy/prueba-restauracion.sh` crea un servidor de prueba, le guarda un cuaderno, lo respalda, borra servidor y datos, y lo recupera desde la copia externa. GitHub lo corre en cada cambio del backend.
@@ -188,4 +194,14 @@ deploy/prueba-restauracion.sh
 
 En la biblioteca, abajo: **Recuperar del servidor → Buscar en el servidor**. Lista los cuadernos que el servidor guarda y el iPad no tiene, y **Recuperar** los trae a su semestre y materia.
 
-Las revisiones no se pierden: viven en el servidor. Lo que el iPad guardaba de ellas (para leerlas sin conexión) se vuelve a llenar al usarlas.
+Cada cuaderno vuelve con sus revisiones, sus marcas sobre la hoja y sus chats. Lo que **no** vuelve, porque solo vive en el iPad: las gráficas guardadas, las revisiones en espera y qué página era cada ejercicio de repaso.
+
+## Cambiar el nombre bajo el icono del iPad
+
+El icono instalado antes del cambio de nombre sigue diciendo «Paso»: iOS lo fija al instalar, y solo cambia quitando la app y volviéndola a poner. Quitarla **borra sus datos en el iPad**, así que solo tiene sentido con todo en el servidor. Si el texto no te molesta, déjalo.
+
+1. En la biblioteca, la línea bajo el título debe decir «Todos tus cuadernos tienen copia en el servidor».
+2. Por si acaso, exporta a JSON el cuaderno que más te importe (**⋯ → Exportar…**) y guárdalo en Archivos.
+3. Quita el icono y vuelve a instalarla desde Safari.
+4. Pon otra vez la dirección y el token en **Ajustes de revisión…**.
+5. **Recuperar del servidor**, cuaderno por cuaderno.

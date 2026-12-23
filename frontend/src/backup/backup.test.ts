@@ -4,6 +4,7 @@ import { db, loadPages, loadStrokes } from "../db";
 import { collectNotebook } from "../export/notebook";
 import type { NotebookCard } from "../review/api";
 import type { Stroke } from "../strokes/format";
+import { deleteNotebook, deletePage, rename } from "../library/actions";
 import { archiveSemester, downloadNotebook, freeSemester, recoverable, recoverNotebook, unarchiveSemester } from "./archive";
 import { markPending, pendingNotebooks, syncedAt, uploadNotebook, uploadPending } from "./sync";
 
@@ -15,7 +16,7 @@ const stroke = (id: string, page: string): Stroke => ({
 /** A server that keeps what it is sent and can be told to fail. */
 function server() {
   const kept = new Map<string, { body: unknown; card: NotebookCard }>();
-  const state = { fail: "", lose: false, puts: 0 };
+  const state: { fail: string; lose: boolean; puts: number; checks: unknown[] | null } = { fail: "", lose: false, puts: 0, checks: [] };
   const fetch = vi.fn(async (url: string, init: RequestInit = {}) => {
     if (state.fail) return new Response(JSON.stringify({ detail: state.fail }), { status: 500 });
     const id = new URL(url).pathname.split("/").pop()!;
@@ -30,6 +31,7 @@ function server() {
       kept.set(id, { body, card });
       return new Response(JSON.stringify(card));
     }
+    if (id === "checks") return new Response(JSON.stringify({ checks: state.checks }), { status: state.checks ? 200 : 500 });
     if (id === "notebooks") return new Response(JSON.stringify({ notebooks: [...kept.values()].map((k) => k.card) }));
     const found = kept.get(id);
     return found ? new Response(JSON.stringify(found.body)) : new Response(JSON.stringify({ detail: "Ese cuaderno no existe en el servidor." }), { status: 404 });
@@ -58,7 +60,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   vi.unstubAllGlobals();
-  await Promise.all([db.semesters, db.subjects, db.notebooks, db.pages, db.strokes].map((table) => table.clear()));
+  await Promise.all([db.semesters, db.subjects, db.notebooks, db.pages, db.strokes, db.reviews, db.queue, db.plots, db.practice].map((table) => table.clear()));
 });
 
 const inkOf = async (notebookId: string) => (await Promise.all((await loadPages(notebookId)).map((p) => loadStrokes(p.id)))).flat().map((s) => s.id).sort();
@@ -192,4 +194,64 @@ test("a wiped iPad can list what the server holds and recover it where it was fi
   await expect(recoverNotebook(config, kept.get("n1")!.card)).rejects.toThrow();
   state.fail = "";
   expect((await pendingNotebooks()).map((n) => n.id)).not.toContain("n1");
+});
+
+const steps = [{ id: "s1", latex: "x = 3", sympy: null, kind: "equation", relation: "given", derives_from: [], confidence: 1, legible: true, notes: null }];
+const stored = {
+  check: { id: "c1", recognition: { steps, model: "m", warnings: [] }, verification: { steps: [] }, hint: null, cost_usd: 0, usage: { month_spend_usd: 1, budget_usd: 20, checks_this_month: 1 } },
+  page_id: "p1", strokes: [stroke("a", "p1")], created_at: "2026-11-01T10:00:00Z", chat: [{ role: "user", content: "¿Por qué?" }],
+};
+
+test("a recovered notebook brings its reviews, on the same page and the same strokes", async () => {
+  const { state } = server();
+  await uploadPending(config, Date.now() + 10_000);
+  await Promise.all([db.semesters, db.subjects, db.notebooks, db.pages, db.strokes].map((table) => table.clear()));
+  state.checks = [stored];
+  const card = (await recoverable(config)).find((c) => c.id === "n1")!;
+
+  expect(await recoverNotebook(config, card)).toEqual({ id: "n1", reviews: 1 });
+
+  const review = (await db.reviews.get("c1"))!;
+  expect(review).toMatchObject({ notebook_id: "n1", page_id: "p1", stroke_ids: ["a"], created_at: Date.parse(stored.created_at) });
+  expect(review.step_strokes).toEqual({ s1: ["a"] }); // so its marks are drawn again
+  expect(review.chat).toHaveLength(1);
+
+  // The ink matters most: if the reviews cannot be brought, the notebook still comes back, and that is said.
+  await db.notebooks.delete("n1");
+  state.checks = null;
+  expect(await recoverNotebook(config, card)).toEqual({ id: "n1", reviews: null });
+  expect(await inkOf("n1")).toEqual(["a", "b", "c"]);
+});
+
+test("deleting a notebook takes everything that hung from it, and nothing of the others", async () => {
+  server();
+  for (const notebook_id of ["n1", "n2"]) {
+    await db.reviews.put({ id: `r-${notebook_id}`, notebook_id, page_id: "p" } as never);
+    await db.queue.put({ id: `q-${notebook_id}`, notebook_id } as never);
+    await db.plots.put({ id: `g-${notebook_id}`, notebook_id } as never);
+    await db.practice.put({ id: `e-${notebook_id}`, notebook_id, exercises: [] } as never);
+  }
+  await uploadPending(config, Date.now() + 10_000);
+
+  await deleteNotebook("n1");
+
+  for (const table of [db.reviews, db.queue, db.plots, db.practice]) {
+    expect((await table.toArray()).map((row) => row.notebook_id)).toEqual(["n2"]);
+  }
+  expect(Object.keys(syncedAt())).toEqual(["n2"]);
+});
+
+test("renaming anything the server files a notebook under sends it again", async () => {
+  const { kept } = server();
+  const pending = async () => (await pendingNotebooks()).map((n) => n.id);
+  await uploadPending(config, Date.now() + 10_000);
+
+  await rename("notebook", "n1", "Apuntes de clase");
+  expect(await pending()).toEqual(["n1"]);
+  await uploadPending(config, Date.now() + 10_000);
+  expect(kept.get("n1")!.card.title).toBe("Apuntes de clase");
+
+  await rename("semester", "sem", "2026-B");
+  expect(await pending()).toEqual(["n1", "n2"]);
+  await deletePage("p3");
 });

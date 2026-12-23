@@ -27,6 +27,8 @@ export interface CanvasEvents {
   onPage(current: number, total: number): void;
   /** A review mark was tapped; `x`, `y` are where it is on screen. */
   onMark(mark: Mark, x: number, y: number): void;
+  /** The page scrolled or zoomed under whatever is anchored to it. */
+  onView?(): void;
   /** The pen started doing something on the paper (so a floating card can get out of the way). */
   onInk(): void;
 }
@@ -353,8 +355,26 @@ export class NotebookCanvas {
    */
   selectionSnapshot(): { image: Promise<Blob>; strokes: Stroke[]; pageId: string; box: Box } | null {
     const sel = this.selection;
-    if (!sel) return null;
-    const frame = selectionFrame(sel.box);
+    return sel && this.snapshot(sel.items, sel.page, sel.box);
+  }
+
+  /** The same, for everything written on the page in view (SPEC 6.1). Null when it is blank. */
+  pageSnapshot(): ReturnType<NotebookCanvas["selectionSnapshot"]> {
+    const index = this.pageAt(toPage(this.view, 0, this.host.clientHeight / 2)[1]);
+    const items = this.pages[index]?.drawn ?? [];
+    return items.length ? this.snapshot(items, index, unionBox(items.map((d) => d.box))) : null;
+  }
+
+  /** Where on screen a mark is now, or null if it is not drawn any more. */
+  markPosition(mark: Mark): { x: number; y: number } | null {
+    const placed = this.placed.find((p) => p.mark.reviewId === mark.reviewId && p.mark.stepId === mark.stepId);
+    if (!placed) return null;
+    const [x, y] = this.toScreen(placed.page, placed.anchor);
+    return { x, y };
+  }
+
+  private snapshot(items: Drawn[], page: number, box: Box) {
+    const frame = selectionFrame(box);
     const canvas = document.createElement("canvas");
     canvas.width = frame.width;
     canvas.height = frame.height;
@@ -362,11 +382,11 @@ export class NotebookCanvas {
     ctx.fillStyle = "#fff";
     ctx.fillRect(0, 0, frame.width, frame.height);
     ctx.setTransform(frame.scale, 0, 0, frame.scale, -frame.x * frame.scale, -frame.y * frame.scale);
-    for (const d of sel.items) paint(ctx, d.path, d.stroke.color, d.stroke.tool);
+    for (const d of items) paint(ctx, d.path, d.stroke.color, d.stroke.tool);
     const image = new Promise<Blob>((resolve, reject) =>
       canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error("No se pudo crear la imagen."))), "image/png"),
     );
-    return { image, strokes: sel.items.map((d) => d.stroke), pageId: this.pages[sel.page].page.id, box: sel.box };
+    return { image, strokes: items.map((d) => d.stroke), pageId: this.pages[page].page.id, box };
   }
 
   /** Id of the page at the centre of the screen: the one page commands act on. */
@@ -426,6 +446,7 @@ export class NotebookCanvas {
     if (this.renderCost <= 8) this.invalidate();
     else this.renderTimer = window.setTimeout(() => this.invalidate(), 90);
     this.drawOverlay();
+    this.events.onView?.();
   }
 
   /** Strokes are read from IndexedDB the first time a page comes on screen. */

@@ -48,6 +48,8 @@ export function MarkCard({ open, review, pinned, onPin, onHint, onOpenReview, on
     });
   };
 
+  // Its step scrolled out of sight: a pinned card waits at the edge, the other goes with it.
+  if (!pinned && (open.y < 0 || open.y > window.innerHeight || open.x < 0 || open.x > window.innerWidth)) return null;
   // Beside the mark, and always fully on screen.
   const left = Math.max(8, Math.min(window.innerWidth - WIDTH - 8, open.x + 18));
   const top = Math.max(70, Math.min(window.innerHeight - 260, open.y - 24));

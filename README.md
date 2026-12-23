@@ -6,7 +6,7 @@ Antes se llamaba «Paso»: ese nombre sigue en la dirección publicada, en el re
 
 El spec completo está en [docs/SPEC.md](docs/SPEC.md). Las decisiones de diseño, en [docs/decisions/](docs/decisions/).
 
-**Estado: Fase 2 en curso** — la libreta ya puede pedirle una revisión al backend, corregir un paso mal leído y pedir una pista (esto último, aún sin probar con el modelo real):
+**Estado:** todas las fases del spec están construidas y el backend está en un servidor. Falta probarlo en el iPad con el modelo real y medirlo; ver [Qué falta](#qué-falta).
 
 - **La libreta** (`frontend/`): PWA para iPad que funciona sin conexión. Ver [ADR 0006](docs/decisions/0006-fase1-frontend.md).
 - **El revisor** (`backend/`): transcribe y verifica un desarrollo. Se usa desde la libreta por HTTP ([ADR 0007](docs/decisions/0007-fase2-api.md)) o con dos comandos de terminal ([ADR 0001](docs/decisions/0001-fase0-scope.md)).
@@ -127,7 +127,9 @@ py -3.12 -m uv run ruff format .
 
 Una materia es un archivo YAML en `backend/app/subjects/`. Agregar una **no requiere tocar código** (SPEC §12.5): copia `ed.yaml`, cámbiale el `slug`, la notación, las estrategias de verificación y la taxonomía de errores.
 
-Hoy existen `general`, `ed` (Ecuaciones Diferenciales) y `circuitos1` (Circuitos Eléctricos I, solo DC). `general` y `ed` entienden la transformada de Laplace y su inversa.
+Hoy existen `general`, `ed` (Ecuaciones Diferenciales), `circuitos1` (Circuitos Eléctricos I, solo DC), `dinamica` (Dinámica) y `metodos` (Métodos Numéricos). `general` y `ed` entienden la transformada de Laplace y su inversa; `metodos` recalcula las iteraciones de Newton-Raphson y de punto fijo a partir de la función, y no toma por error que un valor aproximado difiera del exacto.
+
+En la libreta, la materia se elige al crearla y se puede cambiar después: **⋯** de la materia → *Se revisa como*. Los tipos de error y temas de `dinamica` y `metodos` son una propuesta: edita el YAML si en tu curso se llaman distinto.
 
 ## Costos
 
@@ -176,7 +178,7 @@ cloudflared tunnel --url http://localhost:8000
 
 El túnel imprime una dirección `https://….trycloudflare.com`. **Cambia en cada arranque.** En la libreta: **⋯ → Ajustes de revisión…**, pega esa dirección y el token, y toca *Probar conexión*.
 
-Luego, en un cuaderno: herramienta **lazo**, encierra el desarrollo y toca **Revisar**.
+Luego, en un cuaderno: herramienta **lazo**, encierra el desarrollo y toca **Revisar**. Para revisar la hoja entera sin usar el lazo: **⋯ → Revisar la página completa**.
 
 ### Si un paso se leyó mal
 
@@ -243,6 +245,7 @@ py -3.12 -m uv run python -m app.case confirm ed-01
 
 Al final del panel de una revisión hay un chat. Sabe qué escribiste, cómo se leyó, qué dijo el verificador y qué ayuda ya viste. La respuesta aparece mientras se escribe.
 
+- **Para mostrarle otra parte de la hoja,** selecciónala con el lazo y marca *Mostrarle lo que tengo seleccionado* antes de enviar.
 - Lo que responde es del modelo y **puede equivocarse**: es lo único de la app que no se comprueba con matemáticas.
 - La conversación se guarda con la revisión y se puede releer sin conexión.
 - Opcional: en `backend\.env`, `ANTHROPIC_MODEL_CHAT` usa un modelo más barato solo para el chat.
@@ -298,8 +301,8 @@ Al final del panel de una revisión, **Exportar a LaTeX** genera un archivo `.te
 Cuando la libreta tiene configurado el backend, cada cuaderno se sube solo al servidor, en segundo plano. No cuesta nada.
 
 - En la biblioteca, la línea bajo el título dice si todos tienen copia o cuántos tienen cambios sin subir. **Respaldar ahora** los sube en el momento.
-- **Si el iPad se pierde o Safari borra sus datos:** en la biblioteca, abajo, **Recuperar del servidor → Buscar en el servidor**.
-- Borrar un cuaderno en el iPad no borra la copia del servidor.
+- **Si el iPad se pierde o Safari borra sus datos:** en la biblioteca, abajo, **Recuperar del servidor → Buscar en el servidor**. Cada cuaderno vuelve con sus revisiones, marcas y chats.
+- Borrar un cuaderno en el iPad no borra la copia del servidor. Para borrarla también, búscala en **Recuperar del servidor** y toca *Borrar*.
 
 ### Archivar un semestre
 
@@ -361,7 +364,7 @@ py -3.12 -m uv run python -m app.backup restore backups\paso-AAAAMMDD-HHMMSS.tar
 
 Todo lo del [SPEC](docs/SPEC.md) §10 está construido. Lo que falta no es código, es comprobarlo en el mundo real:
 
-1. **Desplegar el backend.** Elegir hosting y seguir [docs/despliegue.md](docs/despliegue.md). Mientras tanto todo funciona como hasta ahora, con la laptop y el túnel.
+1. **Terminar el servidor.** Ya responde en `write-pakal.fly.dev`. Falta conectar un almacenamiento externo (R2) para que los respaldos salgan de él: [docs/despliegue.md](docs/despliegue.md), paso 1.
 2. **Probar en el iPad.** Casi todo lo de las fases 2 a 5 solo se ha probado en un navegador de escritorio: gestos, marcas sobre la hoja, la tarjeta de la gráfica con los dedos, el repaso, archivar un semestre.
 3. **Probar con el modelo real.** La corrección de un paso, la pista, la explicación, la solución, el chat y los ejercicios de repaso se construyeron con un modelo simulado. La lectura de la hoja sí se ha usado con el modelo real.
 4. **Medir.** El banco de pruebas (`backend/eval/cases/`) está vacío: no se sabe qué tan bien lee el modelo ni se puede ajustar un prompt (SPEC §12.4). Hacen falta unas 10 revisiones tuyas convertidas con `app.case` (ver «Llenar el banco de pruebas con tus revisiones») y una corrida de `app.eval`.

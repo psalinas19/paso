@@ -46,3 +46,7 @@ Cierran lo que la Fase 3 del SPEC pedía y faltaba: el chat de cada ejercicio (�
 - El chat y los niveles de ayuda necesitan conexión; solo *Revisar* se encola.
 - Borrar un cuaderno no borra sus revisiones ni lo que tenga en cola.
 - El chat de una revisión abierta desde «Revisiones guardadas» necesita el backend con su misma base de datos.
+
+## Ampliación (2026-12-23): adjuntar una selección al chat
+
+Cierra lo que faltaba del SPEC §6.5. Si hay algo seleccionado con el lazo, una casilla lo manda con la pregunta. La imagen se guarda con la revisión (`ChatMessage.image_path`, migración 0009) y acompaña a esa pregunta en las siguientes, hasta un máximo de tres: cada una se vuelve a pagar en cada pregunta. Una nota breve le dice al modelo que esa imagen es otra selección, no la página revisada; el prompt no cambió. Si la respuesta falla no queda nada guardado.
