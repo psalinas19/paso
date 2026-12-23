@@ -15,6 +15,7 @@ be a false cross.
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 import sympy
@@ -52,6 +53,16 @@ def numeric_values(step: Step, ctx: VerifyContext) -> dict[Any, Any]:
     return values
 
 
+def _is_iterate(symbol: Any) -> bool:
+    """x_0, x_1, y_12: a numbered iterate has one value for good.
+
+    `a`, `b`, `c` or a plain `x` are variables of the loop. They take a new
+    value on every turn, and reading that as a contradiction marked every
+    correct bisection wrong from its second row on.
+    """
+    return bool(symbol.is_Symbol and re.search(r"_\{?\d+\}?$", symbol.name))
+
+
 def _to_float(expr: Any) -> float | None:
     try:
         value = complex(expr.evalf())
@@ -67,6 +78,61 @@ def _to_float(expr: Any) -> float | None:
 def _close(a: float, b: float, tol: NumericTolerance) -> bool:
     scale = max(abs(a), abs(b), 1.0)
     return abs(a - b) <= max(tol.absolute, tol.hand_rounding * scale)
+
+
+def recomputed_iterate(step: Step, ctx: VerifyContext, current: Any, values: dict) -> str | None:
+    """Work out the next iterate from the function on the page, by the methods
+    whose formula needs nothing else: fixed point (`x = g(x)`) and
+    Newton-Raphson (from `f(x)`).
+
+    It can only confirm. A value that matches neither may belong to another
+    method (secant, a relaxed iteration), so a mismatch proves nothing and the
+    caller leaves the step unverified. Returns what it matched, in Spanish.
+    """
+    claims = [
+        (item.lhs, _to_float(item.rhs))
+        for item in _as_list(current)
+        if isinstance(item, sympy.Equality) and _is_iterate(item.lhs)
+    ]
+    if not claims or claims[-1][1] is None:
+        return None
+    symbol, claimed = claims[-1]
+    stem, index = re.fullmatch(r"(.*)_\{?(\d+)\}?", symbol.name).groups()
+    before = next(
+        (
+            value
+            for name, value in values.items()
+            if (m := re.fullmatch(r"(.*)_\{?(\d+)\}?", name.name))
+            and m.group(1) == stem
+            and int(m.group(2)) == int(index) - 1
+        ),
+        None,
+    )
+    if before is None:
+        return None
+
+    for earlier in preceding(step, ctx):
+        for item in _as_list(ctx.parsed_of(earlier.id)):
+            if not isinstance(item, sympy.Equality):
+                continue
+            free = item.rhs.free_symbols
+            if len(free) != 1:
+                continue
+            x = next(iter(free))
+            if x.name != stem:
+                continue
+            if item.lhs == x:
+                method, following = "punto fijo", item.rhs
+            elif item.lhs.is_Function and item.lhs.args == (x,):
+                method, following = "Newton-Raphson", x - item.rhs / sympy.diff(item.rhs, x)
+            else:
+                continue
+            value = _to_float(following.subs(x, before))
+            # Much tighter than hand_rounding: near convergence every iterate is
+            # within that of the one before, and "correct" has to mean something.
+            if value is not None and abs(value - claimed) <= 5e-4 * max(abs(value), 1.0):
+                return f"{method} desde {stem}_{int(index) - 1} da {value:.6g}: coincide."
+    return None
 
 
 class NumericIterationStrategy(KindStrategy):
@@ -89,11 +155,40 @@ class NumericIterationStrategy(KindStrategy):
         values = numeric_values(step, ctx)
         tol = ctx.subject.tolerance
         checked = 0
+        stated_by_parents = {
+            item.lhs
+            for parent in ctx.parsed_parents(step)
+            for item in _as_list(parent)
+            if isinstance(item, sympy.Equality)
+        }
+
+        # 0. "x_1 = 1.5 - (-0.125)/5.75 = 1.5217", written as two equalities for
+        #    the same iterate: both ends of the chain must be the same number.
+        chain: dict[Any, float] = {}
+        for equation in _as_list(current):
+            if not isinstance(equation, sympy.Equality) or not _is_iterate(equation.lhs):
+                continue
+            value = _to_float(equation.rhs.subs(values))
+            if value is None:
+                continue
+            if equation.lhs in chain:
+                checked += 1
+                if not _close(chain[equation.lhs], value, tol):
+                    return wrong(
+                        step,
+                        self.name,
+                        f"La cuenta no da: sale {chain[equation.lhs]:.6g}, no {value:.6g}.",
+                    )
+            chain.setdefault(equation.lhs, value)
 
         # 1. Each written equality must hold on its own terms.
         for equation in _as_list(current):
             if not isinstance(equation, sympy.Equality):
                 continue
+            if equation.lhs.is_Symbol and not (
+                _is_iterate(equation.lhs) and equation.lhs in stated_by_parents
+            ):
+                continue  # gives the name a (new) value; there is nothing to contradict
             left = _to_float(equation.lhs.subs(values))
             right = _to_float(equation.rhs.subs(values))
             if left is None or right is None:
@@ -122,6 +217,8 @@ class NumericIterationStrategy(KindStrategy):
             formula = formulas.get(current_eq.lhs)
             if formula is None:
                 continue
+            if formula.is_number and current_eq.lhs.is_Symbol and not _is_iterate(current_eq.lhs):
+                continue  # the value the variable had on the previous turn
             expected = _to_float(formula.subs(values))
             actual = _to_float(current_eq.rhs.subs(values))
             if expected is None or actual is None:
@@ -133,6 +230,10 @@ class NumericIterationStrategy(KindStrategy):
                     self.name,
                     f"La iteración da {expected:.6g}, no {actual:.6g}.",
                 )
+
+        confirmed = recomputed_iterate(step, ctx, current, values)
+        if confirmed is not None:
+            return correct(step, self.name, confirmed)
 
         if checked == 0:
             return unverifiable(

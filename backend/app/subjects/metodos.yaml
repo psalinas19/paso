@@ -1,0 +1,84 @@
+slug: metodos
+name: Métodos Numéricos
+notation: ""
+
+complex_domain: false
+independent_vars: [x, t]
+
+strategies:
+  - expression
+  - equation
+  - system
+  - ode
+  - numeric_iteration
+
+# hand_rounding is what a value written with three or four decimals may drift
+# from the exact one. Tighter than this and correct hand work turns red.
+# A trapezoid sum is not the integral it approximates: 2.75 for an integral worth
+# 2.6667 is what the method gives, not a mistake.
+approximate_methods: true
+
+tolerance:
+  absolute: 1.0e-9
+  relative: 1.0e-6
+  hand_rounding: 5.0e-3
+
+topics:
+  - errores-y-redondeo
+  - biseccion
+  - punto-fijo
+  - newton-raphson
+  - secante
+  - gauss-y-lu
+  - jacobi-gauss-seidel
+  - interpolacion
+  - minimos-cuadrados
+  - derivacion-numerica
+  - integracion-numerica
+  - euler
+  - runge-kutta
+
+error_types:
+  - id: formula
+    label: Fórmula del método mal escrita
+    description: La fórmula de iteración o de cuadratura no es la del método que se está usando.
+  - id: substitution
+    label: Sustitución equivocada
+    description: Se evaluó con la iteración que no tocaba, o con el valor de otra variable.
+  - id: arithmetic
+    label: Error aritmético
+    description: La fórmula y los valores son correctos, pero la cuenta no da.
+  - id: rounding
+    label: Redondeo
+    description: Se redondeó demasiado pronto o con muy pocas cifras y el error se arrastró.
+  - id: interval
+    label: Intervalo o signo mal elegido
+    description: En bisección o falsa posición se conservó el lado donde no hay cambio de signo.
+  - id: derivative
+    label: Derivada mal calculada
+    description: La derivada usada en Newton-Raphson no es la de la función.
+  - id: stopping
+    label: Criterio de paro
+    description: Se detuvo antes de cumplir la tolerancia, o el error aproximado se calculó mal.
+  - id: step_size
+    label: Tamaño de paso
+    description: h mal calculado, o nodos de integración que no corresponden a ese h.
+
+notation_notes: |
+  Las iteraciones las escribo x_0, x_1, x_2; el error aproximado, e_a o E_a; el paso, h.
+  Un renglón como "x_1 = 1 - f(1)/f'(1) = 1 - (-2)/(3) = 1.6667" es una sola iteración:
+  transcríbelo como la ecuación del primer miembro con el ÚLTIMO valor escrito, en `sympy`,
+  y deja la cadena completa en `latex`. Si también quieres conservar la cuenta intermedia,
+  usa una lista: `[Eq(x_1, 1 - (-2)/3), Eq(x_1, 1.6667)]`.
+  Los valores decimales se transcriben con las cifras que escribí, sin completarlos.
+  La función se transcribe como `Eq(f(x), ...)` y el despeje de punto fijo como `Eq(x, ...)`:
+  con eso se puede recalcular la iteración.
+  El valor inicial (x_0 = 1), la tolerancia y el intervalo inicial son datos.
+  Una tabla de iteraciones es un paso por renglón de la tabla.
+
+tutor_notes: |
+  Di primero si el error es del método (la fórmula) o de la cuenta: se estudian distinto.
+  No marques como error una diferencia que se explica por redondeo a mano; si las cifras
+  son pocas para la tolerancia pedida, dilo como recomendación.
+  Cuando ayude, comenta si el método converge y por qué (cambio de signo, |g'(x)| < 1,
+  diagonal dominante).

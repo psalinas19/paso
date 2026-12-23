@@ -156,6 +156,39 @@ def known_values(step: Step, ctx: VerifyContext, current: Any) -> dict[Any, Any]
     return values
 
 
+def _only_names(operation: Any, claimed: Any) -> bool:
+    """True when the other side gives the operation a name instead of a value.
+
+    `v = Integral(6*t - 4, t)` or `m*v = Integral(F, (t, 0, 2))` introduces a
+    quantity; it says nothing about what the integral is worth, so it cannot be
+    wrong about it. `Integral(1/y, y) = 2*log(y) + C1` does claim a value: its
+    new name is only an added constant.
+    """
+    introduced = claimed.free_symbols - operation.free_symbols
+    if not introduced:
+        return False
+    if not claimed.free_symbols & operation.free_symbols:
+        return True
+    return any(
+        sympy.diff(claimed, name).free_symbols & operation.free_symbols for name in introduced
+    )
+
+
+def _approximates(operation: Any, claimed: Any, subject: SubjectConfig) -> bool:
+    """A number standing for an integral or a derivative, in a subject whose
+    methods only ever approximate them (trapezoid, Simpson, finite differences)."""
+    return (
+        subject.approximate_methods
+        and isinstance(operation, sympy.Basic)
+        and bool(operation.atoms(sympy.Integral, sympy.Derivative))
+        and isinstance(claimed, sympy.Expr)
+        and bool(claimed.is_number)
+    )
+
+
+APPROXIMATE = "es un valor aproximado: se compara con el método, no con el valor exacto"
+
+
 def identity_judgement(current: Any, subject: SubjectConfig) -> Judgement | None:
     """A line that states the value of an operation, checked on its own.
 
@@ -177,6 +210,8 @@ def identity_judgement(current: Any, subject: SubjectConfig) -> Judgement | None
             # Two integrals set equal (separating variables) is an equation to
             # be solved, not a claim about the value of either.
             continue
+        if _only_names(operation, claimed):
+            continue
         constant = integration_constant_judgement(operation, claimed)
         if constant is not None:
             return constant
@@ -184,6 +219,8 @@ def identity_judgement(current: Any, subject: SubjectConfig) -> Judgement | None
         if done.atoms(*UNEVALUATED) or value.atoms(*UNEVALUATED):
             return None  # SymPy could not do it: not ours to call
         verdict = expr_equivalence(done, value, subject)
+        if verdict.outcome is Outcome.DIFFERENT and _approximates(operation, claimed, subject):
+            return Judgement(Outcome.INCONCLUSIVE, "identity", APPROXIMATE)
         return Judgement(verdict.outcome, "identity", verdict.detail)
     return None
 
@@ -611,6 +648,9 @@ class KindStrategy:
 
         def doubt(reason: str) -> Judgement:
             return Judgement(Outcome.INCONCLUSIVE, verdict.method, reason)
+
+        if _approximates(parent, current, subject):
+            return doubt(APPROXIMATE)
 
         before, after = names(parent), names(current)
         brought_in = sorted(after - before)

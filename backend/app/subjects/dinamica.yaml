@@ -1,0 +1,78 @@
+slug: dinamica
+name: Dinámica
+notation: ""
+
+complex_domain: false
+independent_vars: [t, x]
+
+strategies:
+  - expression
+  - equation
+  - system
+  - ode
+  - numeric_iteration
+
+tolerance:
+  absolute: 1.0e-9
+  relative: 1.0e-6
+  hand_rounding: 5.0e-3
+
+topics:
+  - cinematica-rectilinea
+  - cinematica-curvilinea
+  - tiro-parabolico
+  - movimiento-relativo
+  - segunda-ley
+  - trabajo-y-energia
+  - impulso-y-cantidad-de-movimiento
+  - choques
+  - cinematica-cuerpo-rigido
+  - cinetica-cuerpo-rigido
+  - vibraciones
+
+error_types:
+  - id: free_body
+    label: Diagrama de cuerpo libre
+    description: Falta una fuerza, sobra una, o se dibujó sobre el cuerpo equivocado.
+  - id: sign_convention
+    label: Convención de signos
+    description: El sentido positivo elegido no se respetó en todas las ecuaciones.
+  - id: components
+    label: Componentes mal proyectadas
+    description: Seno y coseno intercambiados, o ángulo medido desde el eje equivocado.
+  - id: kinematics
+    label: Relación cinemática equivocada
+    description: Se usó una fórmula de aceleración constante sin serlo, o a = v dv/ds mal aplicada.
+  - id: friction
+    label: Fricción
+    description: Sentido equivocado, estática y cinética confundidas, o normal mal calculada.
+  - id: energy
+    label: Balance de energía o de impulso
+    description: Falta un término, o se usó conservación donde hay trabajo de fuerzas no conservativas.
+  - id: units
+    label: Unidades
+    description: Prefijos, km/h contra m/s, o grados contra radianes.
+  - id: algebra
+    label: Álgebra
+    description: Error al despejar o al resolver el sistema, sin relación con el planteamiento.
+
+notation_notes: |
+  Escribo s, v y a para posición, rapidez y aceleración; theta, omega y alpha para las
+  angulares; subíndices para cuerpo o instante (v_A, v_0, a_B). El peso lo escribo m*g o W;
+  la normal N; la fricción F_f con coeficientes mu_s y mu_k; g = 9.81 m/s² salvo que diga otra cosa.
+  Escribo las unidades junto al número: al transcribir, el número va en la expresión ya
+  convertido a unidades SI base y las unidades van en las notas. Los ángulos en grados se
+  convierten: "sen 30°" es `sin(pi/6)`.
+  "ΣF_x = m a_x" seguido de los términos es una sola ecuación: transcribe los términos,
+  por ejemplo `Eq(P - F_f, m*a_x)`. Cada suma de fuerzas o de momentos es independiente:
+  son pasos hermanos, ninguno se deriva del anterior.
+  Un diagrama de cuerpo libre es un paso `diagram`: describe en las notas las fuerzas, sus
+  sentidos y los ejes.
+  Un punto o dos puntos sobre una letra son derivadas respecto al tiempo.
+
+tutor_notes: |
+  Revisa el planteamiento antes que el álgebra: cuerpo libre, ejes y sentido positivo, y si la
+  relación cinemática usada es válida ahí (¿la aceleración es constante?).
+  Señala errores de signo y de unidades, y comenta si el resultado es razonable en magnitud
+  y en sentido.
+  Lo que digas de un diagrama es tu lectura, no algo comprobado: dilo así.

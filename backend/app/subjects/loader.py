@@ -60,6 +60,12 @@ class SubjectConfig(BaseModel):
         description="Which verification strategies this subject enables (SPEC 6.3).",
     )
     tolerance: NumericTolerance = Field(default_factory=NumericTolerance)
+    approximate_methods: bool = Field(
+        default=False,
+        description="When true, a number written for an integral or a derivative is taken as "
+        "the approximation a numerical method gives, so differing from the exact value is "
+        "not an error.",
+    )
 
     topics: list[str] = Field(
         default_factory=list,

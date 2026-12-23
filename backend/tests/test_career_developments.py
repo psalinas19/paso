@@ -20,6 +20,7 @@ from app.schemas import StepKind as K
 from app.schemas import StepRelation as R
 from app.schemas import VerificationStatus as S
 from app.subjects.loader import load_subject
+from tests import developments_semester
 from tests.conftest import mkstep, run
 
 
@@ -440,6 +441,10 @@ WRONG = {
 }
 
 
+CORRECT |= developments_semester.CORRECT
+WRONG |= developments_semester.WRONG
+
+
 @pytest.mark.parametrize("name", CORRECT)
 def test_correct_work_is_never_marked_wrong(name):
     subject, steps = CORRECT[name]
@@ -488,3 +493,28 @@ def test_a_crash_inside_a_check_is_unverifiable_not_a_failed_review(monkeypatch)
     ]
     verdict = run(load_subject("general"), steps).by_id()["s2"]
     assert verdict.status is S.UNVERIFIABLE and "crash" in verdict.method_used
+
+
+def test_iterations_are_recomputed_from_the_function_but_never_accused():
+    """x_2 follows from f(x) and x_1. A value that does not match may be another
+    method's, so it stays unverified."""
+
+    def second(value):
+        steps = [
+            st("s1", "Eq(f(x), x**3 - x - 2)", K.EQUATION, R.GIVEN),
+            st("s2", "Eq(x_0, 1.5)", K.NUMERIC_ITERATION, R.GIVEN),
+            st("s3", f"Eq(x_1, {value})", K.NUMERIC_ITERATION, R.SUBSTITUTION, ["s2"]),
+        ]
+        return run(load_subject("metodos"), steps).by_id()["s3"]
+
+    good = second(1.5217)
+    assert good.status is S.CORRECT and "Newton-Raphson desde x_0" in good.detail
+    assert second(1.53).status is S.UNVERIFIABLE
+
+
+@pytest.mark.parametrize("slug", ["metodos", "dinamica", "ed", "circuitos1", "general"])
+def test_every_subject_has_what_the_error_bank_and_the_tutor_need(slug):
+    subject = load_subject(slug)
+    ids = [e.id for e in subject.error_types]
+    assert ids and len(ids) == len(set(ids)) and all(e.description for e in subject.error_types)
+    assert slug == "general" or (subject.topics and subject.tutor_notes)
