@@ -223,23 +223,50 @@ Qué paso falla lo decide el verificador, no el modelo. Si el verificador no enc
 
 ### Llenar el banco de pruebas con tus revisiones
 
-Cada revisión queda guardada en el backend con su imagen. Para volverla un caso de prueba, desde `backend\`:
+Mide qué tan bien lee el modelo **tu** letra. Hacen falta unas 10 revisiones variadas, algunas con errores tuyos.
+
+**En el iPad**, en cada revisión:
+
+1. Compara lo que se leyó con lo que escribiste. Si algo está mal, **Corregir lectura**.
+2. Si un paso tiene un error que sí es tuyo, **Guardar en mi banco de errores** y elige el tipo. El caso saldrá ya clasificado.
+
+**En la laptop**, desde `backend\`. Pide un respaldo al servidor, que es donde están las revisiones, y tráelo:
 
 ```powershell
-py -3.12 -m uv run python -m app.case list
+fly ssh console -C "respaldo create"
 ```
 
 ```powershell
-py -3.12 -m uv run python -m app.case new a1b2c3d4 --id ed-01 --topic variables-separables
+fly ssh sftp get /data/backups/paso-AAAAMMDD-HHMMSS.tar.gz
 ```
 
-Eso crea `backend\eval\cases\ed-01\` con la imagen y un **borrador** (`truth.draft.json`) de cómo se leyó. El borrador **no cuenta** en el banco: primero lo abres junto a la imagen, corriges lo que haga falta y luego:
+(También se puede descargar de R2 en el panel de Cloudflare.) Mira qué revisiones trae:
+
+```powershell
+py -3.12 -m uv run python -m app.case --from paso-AAAAMMDD-HHMMSS.tar.gz list
+```
+
+Por cada una, crea un borrador con un id tuyo:
+
+```powershell
+py -3.12 -m uv run python -m app.case --from paso-AAAAMMDD-HHMMSS.tar.gz new a1b2c3d4 --id ed-01
+```
+
+Te dice dónde quedó la imagen y qué se leyó: compáralos. El borrador **no cuenta** hasta que lo confirmas:
 
 ```powershell
 py -3.12 -m uv run python -m app.case confirm ed-01
 ```
 
-`confirm` revisa que todo esté completo, te muestra qué dice hoy el verificador de cada paso y solo entonces lo mete al banco. Si corregiste pasos desde la libreta, el borrador ya trae tu versión. Detalles en [backend/eval/README.md](backend/eval/README.md).
+Con todos confirmados, la medición (llama al modelo real: unos centavos por caso):
+
+```powershell
+py -3.12 -m uv run python -m app.eval
+```
+
+Sin `--from`, `app.case` lee las revisiones hechas contra el backend de esta computadora. Detalles en [backend/eval/README.md](backend/eval/README.md).
+
+**Ojo:** los casos llevan la foto de tu letra y el repositorio es público. No los agregues a git si traen tu nombre o algo que no quieras publicar.
 
 ### Preguntarle al tutor
 
@@ -364,7 +391,7 @@ py -3.12 -m uv run python -m app.backup restore backups\paso-AAAAMMDD-HHMMSS.tar
 
 Todo lo del [SPEC](docs/SPEC.md) §10 está construido. Lo que falta no es código, es comprobarlo en el mundo real:
 
-1. **Terminar el servidor.** Ya responde en `write-pakal.fly.dev`. Falta conectar un almacenamiento externo (R2) para que los respaldos salgan de él: [docs/despliegue.md](docs/despliegue.md), paso 1.
+1. ~~Terminar el servidor.~~ Hecho: responde en `write-pakal.fly.dev` y sus respaldos salen a R2 (2026-12-23).
 2. **Probar en el iPad.** Casi todo lo de las fases 2 a 5 solo se ha probado en un navegador de escritorio: gestos, marcas sobre la hoja, la tarjeta de la gráfica con los dedos, el repaso, archivar un semestre.
 3. **Probar con el modelo real.** La corrección de un paso, la pista, la explicación, la solución, el chat y los ejercicios de repaso se construyeron con un modelo simulado. La lectura de la hoja sí se ha usado con el modelo real.
 4. **Medir.** El banco de pruebas (`backend/eval/cases/`) está vacío: no se sabe qué tan bien lee el modelo ni se puede ajustar un prompt (SPEC §12.4). Hacen falta unas 10 revisiones tuyas convertidas con `app.case` (ver «Llenar el banco de pruebas con tus revisiones») y una corrida de `app.eval`.

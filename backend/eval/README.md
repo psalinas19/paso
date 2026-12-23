@@ -11,6 +11,10 @@ py -3.12 -m uv run python -m app.case list
 py -3.12 -m uv run python -m app.case new a1b2c3d4 --id ed-01 --topic variables-separables
 ```
 
+Con el backend en un servidor, las revisiones están allá: `app.case --from <respaldo.tar.gz> list` las lee de uno de sus respaldos (pasos en el README principal).
+
+Si guardaste un error en tu banco **con su tipo**, el borrador ya trae `seeded_error` lleno con lo que confirmaste.
+
 `new` crea `cases/ed-01/` con la imagen, `meta.yaml` y **`truth.draft.json`**: la lectura del modelo (o tu versión, si corregiste pasos en la libreta) como **propuesta**. Mientras exista el borrador, el caso **no se mide**: `app.eval` lo salta y te avisa.
 
 Tu parte, que nadie puede hacer por ti:

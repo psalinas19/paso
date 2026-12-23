@@ -8,9 +8,10 @@ import pytest
 from PIL import Image
 from sqlmodel import Session
 
+from app import backup
 from app import case as case_cli
 from app.config import Settings
-from app.db import Check, dump_steps, make_engine, migrate
+from app.db import Check, ErrorEntry, dump_steps, make_engine, migrate
 from app.eval import main as eval_main
 from app.evaluation.cases import DRAFT_NAME, TRUTH_NAME, load_cases, pending_cases
 from app.evaluation.drafting import FILL_IN, DraftError, review_draft, write_draft
@@ -180,3 +181,59 @@ def test_the_command_drafts_from_a_stored_review_with_its_corrections(
     # `show` prints what was read and judged, whole, for pasting into a report.
     shown = capsys.readouterr().out
     assert "sympy: Eq(x, 3)" in shown and "corregido a mano" in shown and "-> correct" in shown
+
+
+def test_cases_come_out_of_a_backup_of_the_server(tmp_path, bank, monkeypatch, capsys):
+    """The reviews live on the server: its backup is read here, with its Linux
+    paths, and what this computer holds is left alone."""
+    server = Settings(anthropic_api_key="x", app_token="t", data_dir=tmp_path / "server")
+    (server.data_dir / "images").mkdir(parents=True)
+    Image.new("RGB", (30, 20), "white").save(server.data_dir / "images" / f"{CHECK_ID}.png")
+    migrate(server.resolved_database_url)
+    engine = make_engine(server.resolved_database_url)
+    read = steps()
+    with Session(engine) as db:
+        db.add(
+            Check(
+                id=CHECK_ID,
+                subject="general",
+                image_path=f"/data/paso/images/{CHECK_ID}.png",
+                steps_json=RecognitionResult(
+                    subject="general", model="m", prompt_version="p", steps=read
+                ).model_dump_json(),
+                verification_json=run(load_subject("general"), read).model_dump_json(),
+                model="m",
+                prompt_version="p",
+            )
+        )
+        db.add(
+            ErrorEntry(
+                check_id=CHECK_ID,
+                step_id="s3",
+                subject="general",
+                subject_name="Álgebra",
+                error_type="arithmetic",
+                latex="x = 4",
+                proved=True,
+            )
+        )
+        db.commit()
+    archive = backup.create(server)
+    mine = Settings(anthropic_api_key="x", app_token="t", data_dir=tmp_path / "laptop")
+    monkeypatch.setattr(case_cli, "get_settings", lambda: mine)
+    base = ["--cases-dir", str(bank), "--from", str(archive)]
+
+    assert case_cli.main([*base, "list"]) == 0
+    assert CHECK_ID[:8] in capsys.readouterr().out
+    assert case_cli.main([*base, "new", "abc", "--id", "gen-07"]) == 0
+    out = capsys.readouterr().out
+    assert "sin clasificar" not in out and "confirm gen-07" in out
+
+    # The mistake was classified in the app, so the draft only needs to be read and confirmed.
+    seeded = json.loads((bank / "gen-07" / DRAFT_NAME).read_text(encoding="utf-8"))["steps"][2]
+    assert seeded["seeded_error"]["type"] == "arithmetic" and seeded["seeded_error"]["verifiable"]
+    assert (bank / "gen-07" / "image.png").is_file()
+    assert case_cli.main(["--cases-dir", str(bank), "confirm", "gen-07"]) == 0
+    assert not mine.data_dir.exists()
+
+    assert case_cli.main(["--from", str(tmp_path / "none.tar.gz"), "list"]) == 2

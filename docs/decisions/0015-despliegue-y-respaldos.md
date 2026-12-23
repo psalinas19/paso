@@ -65,7 +65,7 @@ Fase 5 del SPEC (§10) y lo que el §5 daba por hecho y no existía: que el serv
 
 ## Sin comprobar
 
-El despliegue en Fly, la subida a R2 con credenciales reales y el certificado de Caddy. Los comandos de la guía están escritos de memoria.
+El certificado de Caddy y la opción B completa. (Fly.io se comprobó el 2026-11-16 y la subida a R2 el 2026-12-23.)
 
 ## Ampliación (2026-12-23)
 

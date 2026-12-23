@@ -225,6 +225,25 @@ def fetch(settings: Settings, name: str | None = None) -> Path:
     return folder / wanted
 
 
+def unpack(archive: Path, into: Path) -> Path:
+    """Open an archive into an empty folder, once it is known to be one of ours and whole."""
+    if not archive.is_file():
+        raise BackupError(f"No encuentro el respaldo {archive}.")
+    try:
+        with tarfile.open(archive, "r:gz") as tar:
+            # "data": no absolute paths, no "..", no links out, no devices.
+            tar.extractall(into, filter="data")
+    except (tarfile.TarError, OSError) as exc:
+        raise BackupError(f"El respaldo está dañado o no es de Write: {exc}") from exc
+    if not (into / MANIFEST).is_file():
+        raise BackupError("El archivo no es un respaldo de Write (no trae manifest.json).")
+    if (into / DATABASE).exists():
+        with contextlib.closing(sqlite3.connect(into / DATABASE)) as check:
+            if check.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+                raise BackupError("La base de datos del respaldo no pasó la comprobación.")
+    return into
+
+
 def restore(settings: Settings, archive: Path, force: bool = False) -> Path | None:
     """Put the data directory back to what `archive` holds.
 
@@ -232,8 +251,6 @@ def restore(settings: Settings, archive: Path, force: bool = False) -> Path | No
     there is moved aside, never deleted. Returns where it was moved to.
     Stop the API first: it holds the database open.
     """
-    if not archive.is_file():
-        raise BackupError(f"No encuentro el respaldo {archive}.")
     data = settings.data_dir
     database = _database_file(settings)
     # Unpacked, and the old data set aside, inside the backup folder: in a
@@ -241,19 +258,7 @@ def restore(settings: Settings, archive: Path, force: bool = False) -> Path | No
     scratch = settings.resolved_backup_dir
     scratch.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=scratch) as work:
-        try:
-            with tarfile.open(archive, "r:gz") as tar:
-                # "data": no absolute paths, no "..", no links out, no devices.
-                tar.extractall(work, filter="data")
-        except (tarfile.TarError, OSError) as exc:
-            raise BackupError(f"El respaldo está dañado o no es de Write: {exc}") from exc
-        unpacked = Path(work)
-        if not (unpacked / MANIFEST).is_file():
-            raise BackupError("El archivo no es un respaldo de Write (no trae manifest.json).")
-        if (unpacked / DATABASE).exists():
-            with contextlib.closing(sqlite3.connect(unpacked / DATABASE)) as check:
-                if check.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
-                    raise BackupError("La base de datos del respaldo no pasó la comprobación.")
+        unpacked = unpack(archive, Path(work))
 
         occupied = database.exists() or any((data / f).is_dir() for f in FOLDERS)
         aside: Path | None = None

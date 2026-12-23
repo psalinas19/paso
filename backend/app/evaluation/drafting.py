@@ -44,12 +44,18 @@ class DraftError(ValueError):
     """The draft could not be written or confirmed. The message is for the user, in Spanish."""
 
 
-def draft_truth(steps: list[Step], verification: VerificationResult) -> CaseTruth:
+def draft_truth(
+    steps: list[Step],
+    verification: VerificationResult,
+    confirmed: dict[str, tuple[str, bool]] | None = None,
+) -> CaseTruth:
     """The stored reading as a proposed truth.
 
     `expected_status` is copied from what the verifier said, again as a
     proposal. A step it marked wrong gets a seeded_error stub whose type must
-    be filled in by hand: the kind of mistake is a human judgement.
+    be filled in by hand: the kind of mistake is a human judgement. Where that
+    judgement was already made -- `confirmed`, the steps the student saved in
+    the error bank with a type, as (type, proved) -- it is taken as it stands.
     """
     verdicts = verification.by_id()
     truth_steps = []
@@ -57,7 +63,15 @@ def draft_truth(steps: list[Step], verification: VerificationResult) -> CaseTrut
         verdict = verdicts.get(step.id)
         status = verdict.status if verdict else VerificationStatus.UNVERIFIABLE
         seeded = None
-        if status is VerificationStatus.ERROR:
+        if step.id in (confirmed or {}):
+            kind, proved = confirmed[step.id]
+            status = VerificationStatus.ERROR
+            seeded = SeededError(
+                type=kind,
+                verifiable=proved,
+                note="Confirmado por el alumno en su banco de errores.",
+            )
+        elif status is VerificationStatus.ERROR:
             seeded = SeededError(
                 type=FILL_IN,
                 verifiable=True,
@@ -90,6 +104,7 @@ def write_draft(
     topic: str = "",
     source: str = "",
     notes: str = "",
+    confirmed: dict[str, tuple[str, bool]] | None = None,
 ) -> Path:
     """Create cases/<case_id>/ with the image, meta.yaml and truth.draft.json."""
     if not CASE_ID.match(case_id):
@@ -113,7 +128,7 @@ def write_draft(
     (directory / "meta.yaml").write_text(
         yaml.safe_dump(meta.model_dump(), allow_unicode=True, sort_keys=False), encoding="utf-8"
     )
-    truth = draft_truth(steps, verification)
+    truth = draft_truth(steps, verification, confirmed)
     (directory / DRAFT_NAME).write_text(
         json.dumps(truth.model_dump(mode="json"), ensure_ascii=False, indent=2) + "\n",
         encoding="utf-8",

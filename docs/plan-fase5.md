@@ -1,6 +1,6 @@
 # Plan de la Fase 5: despliegue
 
-**Fecha:** 2026-11-15 · **Estado:** construida. **Desplegada en Fly.io** el 2026-11-16 (`write-pakal`, Dallas). Falta el almacenamiento externo de los respaldos (R2) y probarla desde el iPad.
+**Fecha:** 2026-11-15 · **Estado:** construida. **Desplegada en Fly.io** el 2026-11-16 (`write-pakal`, Dallas). Los respaldos salen a Cloudflare R2 desde el 2026-12-23. Falta usarla a diario y medir.
 
 ## Qué pide el SPEC (§10 y §5)
 

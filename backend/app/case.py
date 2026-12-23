@@ -4,6 +4,10 @@
     python -m app.case new <review> --id ed-01    # draft a case from one
     python -m app.case confirm ed-01              # after reading and fixing the draft
 
+With the API on a server, its reviews are read out of one of its backups:
+
+    python -m app.case --from paso-20261223-045931.tar.gz list
+
 `new` copies the review's image and writes its transcription as
 truth.draft.json. The eval ignores the case until `confirm` promotes it.
 """
@@ -11,19 +15,23 @@ truth.draft.json. The eval ignores the case until `confirm` promotes it.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import sys
-from pathlib import Path
+import tempfile
+from collections.abc import Iterator
+from pathlib import Path, PureWindowsPath
 
 import yaml
 from rich.console import Console
 from rich.table import Table
 from sqlmodel import Session, col, select
 
+from app.backup import DATABASE, BackupError, unpack
 from app.cli_common import STATUS_MARK
 from app.config import EVAL_CASES_DIR, get_settings
-from app.db import Check, current_steps, make_engine, migrate
-from app.evaluation.cases import DRAFT_NAME, CaseMeta
-from app.evaluation.drafting import DraftError, confirm_draft, review_draft, write_draft
+from app.db import Check, ErrorEntry, current_steps, make_engine, migrate
+from app.evaluation.cases import DRAFT_NAME, IMAGE_NAMES, CaseMeta
+from app.evaluation.drafting import FILL_IN, DraftError, confirm_draft, review_draft, write_draft
 from app.schemas import RecognitionResult, VerificationResult, VerificationStatus
 from app.subjects.loader import SubjectNotFoundError, load_subject
 
@@ -34,6 +42,14 @@ def build_parser() -> argparse.ArgumentParser:
         description="Convierte revisiones guardadas en casos del banco de pruebas.",
     )
     parser.add_argument("--cases-dir", type=Path, default=None, help="Banco alternativo de casos.")
+    parser.add_argument(
+        "--from",
+        dest="archive",
+        type=Path,
+        default=None,
+        metavar="RESPALDO",
+        help="Lee las revisiones de un respaldo del servidor (.tar.gz) y no de esta computadora.",
+    )
     commands = parser.add_subparsers(dest="command", required=True)
 
     commands.add_parser("list", help="Lista las revisiones guardadas, la más reciente primero.")
@@ -119,8 +135,17 @@ def cmd_show(db: Session, args: argparse.Namespace) -> int:
     return 0
 
 
-def cmd_new(console: Console, db: Session, args: argparse.Namespace, cases_dir: Path) -> int:
+def cmd_new(
+    console: Console, db: Session, args: argparse.Namespace, cases_dir: Path, images: Path
+) -> int:
     check = _find(db, args.review)
+    # The stored path is the one of the machine that made the review; elsewhere
+    # only the file's name still means something.
+    image = Path(check.image_path)
+    if not image.is_file():
+        image = images / PureWindowsPath(check.image_path).name
+    saved = db.exec(select(ErrorEntry).where(ErrorEntry.check_id == check.id)).all()
+    confirmed = {e.step_id: (e.error_type, e.proved) for e in saved if e.error_type}
     steps, corrected = current_steps(check)
     recognition = RecognitionResult.model_validate_json(check.steps_json)
     notes = (
@@ -133,23 +158,31 @@ def cmd_new(console: Console, db: Session, args: argparse.Namespace, cases_dir: 
         cases_dir,
         args.case_id,
         subject=check.subject,
-        image_path=Path(check.image_path),
+        image_path=image,
         steps=steps,
         verification=VerificationResult.model_validate_json(check.verification_json),
         topic=args.topic,
         source=args.source,
         notes=notes,
+        confirmed=confirmed,
     )
     console.print(f"[green]Borrador creado en {directory}[/green]")
+    picture = next(directory / name for name in IMAGE_NAMES if (directory / name).is_file())
+    console.print("\nAún [bold]no cuenta[/bold] en el banco de pruebas. Esto fue lo que se leyó:\n")
+    for step in steps:
+        console.print(f"  {step.id}  {step.latex}", markup=False, highlight=False)
     console.print(
-        f"\nAún [bold]no cuenta[/bold] en el banco de pruebas. Falta tu parte:\n"
-        f"  1. Abre la imagen y {DRAFT_NAME} lado a lado.\n"
-        "  2. Corrige cada paso hasta que diga lo que de verdad está escrito "
-        "(latex, sympy, relation, derives_from).\n"
-        "  3. En los pasos con error, pon el tipo en seeded_error.type y si es "
-        "comprobable (verifiable); ver backend/eval/README.md.\n"
-        f"  4. Corre: python -m app.case confirm {args.case_id}"
+        f"\n  1. Abre {picture} y compáralo renglón por renglón.\n"
+        f"  2. Si algo no coincide, corrígelo en {directory / DRAFT_NAME}.",
+        soft_wrap=True,
     )
+    if FILL_IN in (directory / DRAFT_NAME).read_text(encoding="utf-8"):
+        console.print(
+            "  3. Hay pasos con error sin clasificar: pon su tipo en seeded_error.type\n"
+            "     (ver backend/eval/README.md). Si los guardas en tu banco de errores con su\n"
+            "     tipo antes de crear el borrador, este paso se hace solo."
+        )
+    console.print(f"  Al terminar: python -m app.case confirm {args.case_id}")
     return 0
 
 
@@ -195,6 +228,28 @@ def cmd_confirm(console: Console, args: argparse.Namespace, cases_dir: Path) -> 
     return 0
 
 
+@contextlib.contextmanager
+def _reviews(archive: Path | None) -> Iterator[tuple[Session, Path]]:
+    """The stored reviews and the folder of their images: this computer's, or
+    the ones inside a backup, opened in a folder that is gone afterwards."""
+    # Windows can keep a file busy a moment longer; that is no reason to fail.
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as work:
+        if archive is None:
+            settings = get_settings()
+            settings.data_dir.mkdir(parents=True, exist_ok=True)
+            url, images = settings.resolved_database_url, settings.data_dir / "images"
+        else:
+            folder = unpack(archive, Path(work))
+            url, images = f"sqlite:///{(folder / DATABASE).as_posix()}", folder / "images"
+        migrate(url)
+        engine = make_engine(url)
+        try:
+            with Session(engine) as db:
+                yield db, images
+        finally:
+            engine.dispose()
+
+
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     console = Console()
@@ -202,16 +257,13 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.command == "confirm":
             return cmd_confirm(console, args, cases_dir)
-        settings = get_settings()
-        settings.data_dir.mkdir(parents=True, exist_ok=True)
-        migrate(settings.resolved_database_url)
-        with Session(make_engine(settings.resolved_database_url)) as db:
+        with _reviews(args.archive) as (db, images):
             if args.command == "list":
                 return cmd_list(console, db)
             if args.command == "show":
                 return cmd_show(db, args)
-            return cmd_new(console, db, args, cases_dir)
-    except DraftError as exc:
+            return cmd_new(console, db, args, cases_dir, images)
+    except (DraftError, BackupError) as exc:
         console.print(f"[red]{exc}[/red]")
         return 2
 

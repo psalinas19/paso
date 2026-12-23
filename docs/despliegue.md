@@ -2,7 +2,7 @@
 
 Para dejar de depender de tu laptop y del túnel. La libreta (`paso-libreta.paso-frontend.workers.dev`) no cambia: solo cambia a dónde manda las revisiones.
 
-> **Qué está comprobado.** La opción A (Fly.io) se siguió entera el 2026-11-16 y funciona. La subida de respaldos se probó contra un servidor S3 local con las mismas variables de abajo, no contra R2. La opción B no se ha seguido en un servidor real.
+> **Qué está comprobado.** La opción A (Fly.io) se siguió entera el 2026-11-16 y funciona. La subida de respaldos a R2, el 2026-12-23. La opción B no se ha seguido en un servidor real.
 
 Hay dos caminos. Elige uno. El paso 1 (respaldos) es igual en los dos.
 
