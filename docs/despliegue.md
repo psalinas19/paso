@@ -2,7 +2,7 @@
 
 Para dejar de depender de tu laptop y del túnel. La libreta (`paso-libreta.paso-frontend.workers.dev`) no cambia: solo cambia a dónde manda las revisiones.
 
-> **Aviso.** Los comandos de Fly.io y de Cloudflare R2 de esta guía están escritos de memoria; no pude ejecutarlos ni leer su documentación al escribirla. Lo que sí está probado es todo lo nuestro: la imagen, el respaldo y la restauración. Si un comando de `fly` no existe o pide otra cosa, `fly help <comando>` manda, y me dices para corregir la guía.
+> **Qué está comprobado.** La opción A (Fly.io) se siguió entera el 2026-11-16 y funciona. La subida de respaldos se probó contra un servidor S3 local con las mismas variables de abajo, no contra R2. La opción B no se ha seguido en un servidor real.
 
 Hay dos caminos. Elige uno. El paso 1 (respaldos) es igual en los dos.
 
@@ -10,9 +10,13 @@ Hay dos caminos. Elige uno. El paso 1 (respaldos) es igual en los dos.
 
 Sin esto los respaldos quedan en el mismo disco que protegen.
 
-1. En el panel de Cloudflare: **R2** → crear un bucket, por ejemplo `paso-respaldos`.
-2. **R2 → Manage API Tokens** → crear un token con permiso de **lectura y escritura de objetos**, limitado a ese bucket.
-3. Apunta tres cosas: *Access Key ID*, *Secret Access Key* y el *endpoint* (`https://<id-de-cuenta>.r2.cloudflarestorage.com`).
+1. En el panel de Cloudflare: **Storage & databases → R2 → Overview**. La primera vez hay que activarlo (puede pedir una tarjeta, aunque los primeros 10 GB son gratis).
+2. **Create bucket**, con el nombre `paso-respaldos` y la ubicación automática. Déjalo privado: no actives acceso público.
+3. De vuelta en **Overview**, en *API Tokens*: **Manage → Create Account API token**.
+   - Permiso: **Object Read & Write**.
+   - **Apply to specific buckets only** → `paso-respaldos`.
+   - Sin fecha de caducidad: si caduca, los respaldos dejan de salir.
+4. Copia tres cosas de la pantalla final: *Access Key ID*, *Secret Access Key* (no se vuelve a mostrar) y el *endpoint* (`https://<id-de-cuenta>.r2.cloudflarestorage.com`).
 
 Esos tres datos y el nombre del bucket van en las variables de abajo. Son secretos: no los pegues en ningún chat.
 
@@ -25,6 +29,24 @@ RCLONE_CONFIG_R2_SECRET_ACCESS_KEY=...
 RCLONE_CONFIG_R2_ENDPOINT=https://<id-de-cuenta>.r2.cloudflarestorage.com
 RCLONE_CONFIG_R2_NO_CHECK_BUCKET=true
 ```
+
+Con el servidor ya en marcha, se guardan con un solo comando (desde `backend\`; reinicia el servidor solo):
+
+```powershell
+fly secrets set BACKUP_REMOTE=r2:paso-respaldos RCLONE_CONFIG_R2_TYPE=s3 RCLONE_CONFIG_R2_PROVIDER=Cloudflare RCLONE_CONFIG_R2_NO_CHECK_BUCKET=true RCLONE_CONFIG_R2_ACCESS_KEY_ID=... RCLONE_CONFIG_R2_SECRET_ACCESS_KEY=... RCLONE_CONFIG_R2_ENDPOINT=https://....r2.cloudflarestorage.com
+```
+
+Y se comprueba pidiendo un respaldo en el momento:
+
+```powershell
+fly ssh console -C "respaldo create"
+```
+
+```powershell
+fly ssh console -C "respaldo list"
+```
+
+El respaldo nuevo debe aparecer en las dos listas. Si falla: `Forbidden` es que la clave está mal copiada o el token no cubre ese bucket; `NoSuchBucket`, que el nombre del bucket no coincide.
 
 ## Opción A: Fly.io
 
