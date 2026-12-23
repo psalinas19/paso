@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import sqlite3
 import tarfile
@@ -218,3 +219,40 @@ def test_the_command_line_reports_in_spanish_and_with_an_exit_code(settings, mon
     assert "apartado en" in capsys.readouterr().out
     assert backup.main(["fetch"]) == 1
     assert "BACKUP_REMOTE" in capsys.readouterr().err
+
+
+@pytest.mark.skipif(
+    not hasattr(os, "geteuid") or os.geteuid() != 0, reason="needs root, like a server console"
+)
+def test_restoring_from_a_root_console_leaves_a_server_that_still_works(settings):
+    """`fly ssh console` is root; the API is not. What root wrote must be the API's."""
+    fill(settings)
+    folder = settings.resolved_backup_dir
+    folder.mkdir(parents=True)
+    os.chown(folder, 10001, 10001)
+
+    status = backup.run_once(settings, NOW)
+    aside = backup.restore(settings, folder / status["archive"], force=True)
+
+    written = [
+        folder / status["archive"],
+        folder / "status.json",
+        settings.data_dir,
+        settings.data_dir / "paso.db",
+        settings.data_dir / "images" / "r1.png",
+        settings.data_dir / "notebooks" / "n1.paso.json",
+        aside / "paso.db",
+    ]
+    assert {(p.stat().st_uid, p.stat().st_gid) for p in written} == {(10001, 10001)}
+
+
+def test_an_outcome_that_cannot_be_noted_does_not_end_the_daily_runs(settings, monkeypatch):
+    fill(settings)
+
+    def full(*_):
+        raise OSError("disco lleno")
+
+    monkeypatch.setattr(backup, "_write_status", full)
+
+    assert backup.run_once(settings, NOW)["ok"] is True
+    assert backup.due(settings, NOW) is True

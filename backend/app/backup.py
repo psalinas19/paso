@@ -21,6 +21,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import json
+import os
 import shutil
 import sqlite3
 import subprocess
@@ -54,6 +55,38 @@ def stamp_of(name: str) -> datetime | None:
         return datetime.strptime(name[len(PREFIX) : -len(SUFFIX)], STAMP).replace(tzinfo=UTC)
     except ValueError:
         return None
+
+
+def _hand_over(settings: Settings, *paths: Path) -> None:
+    """Give what this run wrote to whoever owns the server's folders.
+
+    A console into the container (`fly ssh console`, `docker exec -u root`)
+    works as root, while the API runs unprivileged. Without this, restoring by
+    hand left a database the API could read but not write, and a status file
+    that stopped the daily backups.
+    """
+    if not hasattr(os, "geteuid") or os.geteuid() != 0:
+        return
+    owner = settings.resolved_backup_dir.stat()
+    if owner.st_uid == 0:
+        return  # everything here already runs as root
+    for path in paths:
+        if not path.exists():
+            continue
+        for item in [path, *(path.rglob("*") if path.is_dir() else ())]:
+            os.chown(item, owner.st_uid, owner.st_gid, follow_symlinks=False)
+
+
+def _write_status(settings: Settings, status: dict) -> None:
+    folder = settings.resolved_backup_dir
+    folder.mkdir(parents=True, exist_ok=True)
+    # Swapped in rather than written over: this needs the folder to be ours,
+    # not a file that someone else may have left behind.
+    fresh = folder / f"{STATUS_FILE}.new"
+    fresh.unlink(missing_ok=True)
+    fresh.write_text(json.dumps(status, indent=2), encoding="utf-8")
+    fresh.replace(folder / STATUS_FILE)
+    _hand_over(settings, folder / STATUS_FILE)
 
 
 def _database_file(settings: Settings) -> Path:
@@ -97,6 +130,7 @@ def create(settings: Settings, now: datetime | None = None) -> Path:
             for folder in counts:
                 tar.add(settings.data_dir / folder, arcname=folder)
         partial.replace(archive)  # a half-written archive never carries the real name
+    _hand_over(settings, archive)
     return archive
 
 
@@ -187,6 +221,7 @@ def fetch(settings: Settings, name: str | None = None) -> Path:
     folder = settings.resolved_backup_dir
     folder.mkdir(parents=True, exist_ok=True)
     _rclone("copy", f"{settings.backup_remote.rstrip('/')}/{wanted}", str(folder))
+    _hand_over(settings, folder / wanted)
     return folder / wanted
 
 
@@ -243,6 +278,7 @@ def restore(settings: Settings, archive: Path, force: bool = False) -> Path | No
         for folder in FOLDERS:
             if (unpacked / folder).is_dir():
                 shutil.move(str(unpacked / folder), data / folder)
+    _hand_over(settings, data, database, *([aside] if aside else []))
     return aside
 
 
@@ -270,9 +306,10 @@ def run_once(settings: Settings, now: datetime | None = None) -> dict:
             status["detail"] = "Sin almacenamiento externo: el respaldo está solo en este servidor."
     except (BackupError, OSError, sqlite3.Error) as exc:
         status["detail"] = str(exc)
-    folder = settings.resolved_backup_dir
-    folder.mkdir(parents=True, exist_ok=True)
-    (folder / STATUS_FILE).write_text(json.dumps(status, indent=2), encoding="utf-8")
+    # A disk too full to note the outcome must not end the daily runs; without a
+    # note the next look simply finds a backup due again.
+    with contextlib.suppress(OSError):
+        _write_status(settings, status)
     return status
 
 
