@@ -227,6 +227,12 @@ export function saveConfig(config: BackendConfig) {
 /** Below 0.7 the reading is doubtful and the panel says so (SPEC 6.2). */
 export const LOW_CONFIDENCE = 0.7;
 
+/** Why no answer came. The first words matter: a review that could not be sent is kept in the queue (CanvasView). */
+function unreachable(error: unknown): Error {
+  if ((error as DOMException)?.name === "TimeoutError") return new Error("El backend tardó demasiado en responder.");
+  return new Error("No se pudo conectar con el backend. ¿Hay internet, y la dirección en Ajustes de revisión es la correcta?");
+}
+
 async function call<T>(config: BackendConfig, path: string, init: RequestInit = {}): Promise<T> {
   if (!config.url || !config.token) throw new Error("Falta configurar la dirección del backend y el token en Ajustes de revisión.");
   if (!navigator.onLine) throw new Error("Sin conexión: esto necesita internet.");
@@ -245,32 +251,43 @@ async function call<T>(config: BackendConfig, path: string, init: RequestInit = 
     response = await fetch(config.url + path, {
       ...init,
       headers,
-      // A long page can take a while to read; give up rather than spin forever.
-      signal: AbortSignal.timeout(90_000),
+      // A careful solution can take minutes; give up rather than spin forever.
+      signal: AbortSignal.timeout(init.method === "POST" ? 300_000 : 60_000),
     });
   } catch (error) {
-    if ((error as DOMException).name === "TimeoutError") throw new Error("El backend tardó demasiado en responder.");
-    throw new Error("No se pudo conectar con el backend. ¿Está encendido y la dirección es la del túnel actual?");
+    throw unreachable(error);
   }
-  if (!response.ok) {
+  let status = response.status, body: unknown;
+  try {
+    body = await response.json();
+  } catch (error) {
+    // Cut off half way through, or an error page that is not ours.
+    if (response.ok) throw unreachable(error);
+  }
+  // An answer that took long opened early to keep the connection alive: its real status came inside.
+  const late = body as { late_status?: unknown; body?: unknown } | null | undefined;
+  if (typeof late?.late_status === "number") [status, body] = [late.late_status, late.body];
+  if (status < 200 || status > 299) {
     // The backend explains itself in Spanish in `detail`.
-    const detail = await response.json().then((body) => body.detail, () => null);
+    const detail = (body as { detail?: unknown } | null | undefined)?.detail;
     // A route the server has never heard of: it is running a version older than this app.
-    if (response.status === 404 && detail === "Not Found") {
+    if (status === 404 && detail === "Not Found") {
       throw new Error("El backend es de una versión anterior y no conoce esta función. Actualízalo (git pull) y vuelve a arrancarlo.");
     }
-    throw new Error(typeof detail === "string" ? detail : `El backend respondió con un error (${response.status}).`);
+    throw new Error(typeof detail === "string" ? detail : `El backend respondió con un error (${status}).`);
   }
-  return response.json();
+  return body as T;
 }
 
 export const checkHealth = (config: BackendConfig) => call<{ ok: boolean }>(config, "/api/health");
 
-export function postCheck(config: BackendConfig, image: Blob, subject: string, strokes: unknown, exerciseId?: string): Promise<CheckResponse> {
+export function postCheck(config: BackendConfig, image: Blob, subject: string, strokes: unknown, exerciseId?: string, requestId?: string): Promise<CheckResponse> {
   const body = new FormData();
   body.append("image", image, "selection.png");
   body.append("subject", subject);
   body.append("strokes", JSON.stringify(strokes));
+  // Sent again with the same id after a lost connection, the backend returns the review it already made.
+  if (requestId) body.append("request_id", requestId);
   // The page is an attempt at a practice exercise: the backend keeps score.
   if (exerciseId) body.append("exercise_id", exerciseId);
   return call<CheckResponse>(config, "/api/check", { method: "POST", body });
@@ -491,7 +508,7 @@ export async function streamChat(
       headers: { Authorization: `Bearer ${config.token}` },
     });
   } catch {
-    throw new Error("No se pudo conectar con el backend. ¿Está encendido y la dirección es la del túnel actual?");
+    throw unreachable(null);
   }
   if (!response.ok || !response.body) {
     const detail = await response.json().then((b) => b.detail, () => null);

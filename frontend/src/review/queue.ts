@@ -38,9 +38,10 @@ export function toReview(result: CheckResponse, selection: Selection, seconds?: 
   };
 }
 
-export async function enqueue(selection: Selection, subject: string, image: Blob, exerciseId?: string): Promise<QueuedReview> {
+export async function enqueue(selection: Selection, subject: string, image: Blob, exerciseId?: string, requestId: string = crypto.randomUUID()): Promise<QueuedReview> {
   const item: QueuedReview = {
-    id: crypto.randomUUID(),
+    // Also the id of the request: if it did reach the backend before the connection fell, it is not paid twice.
+    id: requestId,
     notebook_id: selection.notebookId,
     page_id: selection.pageId,
     box: selection.box,
@@ -65,7 +66,7 @@ export function queued(notebookId: string): Promise<QueuedReview[]> {
  */
 export async function sendQueued(config: BackendConfig, item: QueuedReview): Promise<Review> {
   const started = performance.now();
-  const result = await postCheck(config, new Blob([item.image], { type: "image/png" }), item.subject, item.strokes, item.exercise_id);
+  const result = await postCheck(config, new Blob([item.image], { type: "image/png" }), item.subject, item.strokes, item.exercise_id, item.id);
   const review = toReview(
     result,
     { notebookId: item.notebook_id, pageId: item.page_id, box: item.box, strokes: item.strokes },

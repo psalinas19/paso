@@ -183,15 +183,16 @@ export function CanvasView({ notebookId, startPageId, openReviewId, onError, onL
     const image = await snapshot.image;
     // A review of a practice page is an attempt at its exercise: the backend keeps score.
     const exerciseId = rounds?.length ? exerciseOnPage(rounds, snapshot.pageId)?.exercise.id : undefined;
+    const requestId = crypto.randomUUID();
     const park = async (reason: string) => {
-      await enqueue(selection, slug, image, exerciseId);
+      await enqueue(selection, slug, image, exerciseId, requestId);
       setPanel({ kind: "queued", reason, pending: await db.queue.where("notebook_id").equals(notebookId).count() });
     };
     try {
       // No connection: keep it for later instead of failing (SPEC 6.9).
       if (!navigator.onLine) return await park("No hay conexión.");
       const started = performance.now();
-      const result = await postCheck(loadConfig(), image, slug, snapshot.strokes, exerciseId);
+      const result = await postCheck(loadConfig(), image, slug, snapshot.strokes, exerciseId, requestId);
       const saved = toReview(result, selection, (performance.now() - started) / 1000);
       await db.reviews.put(saved); // kept on the iPad: readable later without connection
       await scored(result);

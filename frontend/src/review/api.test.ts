@@ -89,3 +89,19 @@ test("the speed setting is remembered, and an unknown one falls back to careful"
   store.set("paso:backend", JSON.stringify({ url: config.url, token: "t", speed: "warp" }));
   expect(loadConfig().speed).toBe("careful");
 });
+
+test("an answer that took long carries its real status inside", async () => {
+  backend({ late_status: 200, body: { id: "abc" } });
+  expect(await postHint(config, "abc")).toEqual({ id: "abc" });
+
+  backend({ late_status: 402, body: { detail: "Se alcanzó el límite mensual de gasto." } });
+  await expect(postSolve(config, "abc")).rejects.toThrow("límite mensual");
+  backend({ late_status: 500, body: { detail: null } });
+  await expect(postSolve(config, "abc")).rejects.toThrow("(500)");
+});
+
+test("an answer cut half way through is a lost connection, so the review is kept to send again", async () => {
+  vi.stubGlobal("navigator", { onLine: true });
+  vi.stubGlobal("fetch", vi.fn(async () => new Response("   ")));
+  await expect(postHint(config, "abc")).rejects.toThrow(/^No se pudo conectar/);
+});

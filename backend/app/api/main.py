@@ -12,12 +12,13 @@ Run from backend/:
 # annotations at runtime, and the dependencies below are local to create_app().
 
 import json
+import re
 import secrets
 import threading
 import time
 import uuid
 from collections.abc import Iterator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 from datetime import UTC, datetime
 from pathlib import Path, PureWindowsPath
 from typing import Annotated
@@ -31,6 +32,7 @@ from sqlmodel import Session, func, select
 
 from app.api.common import UsageSummary
 from app.api.errors import ErrorOut, add_error_routes, entries_of, follow_correction
+from app.api.keepalive import KeepAlive
 from app.api.notebooks import add_notebook_routes, pages_of_copy
 from app.api.practice import (
     EXAM_LOCKED,
@@ -239,6 +241,7 @@ def create_app(settings: Settings | None = None, provider: LLMProvider | None = 
         worker.close()
 
     app = FastAPI(title="Write", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
+    app.add_middleware(KeepAlive)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.origins,
@@ -384,6 +387,20 @@ def create_app(settings: Settings | None = None, provider: LLMProvider | None = 
             usage=summary(db),
         )
 
+    # Requests being worked on, by id, so that a repeat waits for the first one.
+    working: dict[str, threading.Lock] = {}
+    working_lock = threading.Lock()
+
+    @contextmanager
+    def one_at_a_time(key: str) -> Iterator[None]:
+        with working_lock:
+            mine = working.setdefault(key, threading.Lock())
+        with mine:
+            yield
+        with working_lock:
+            if not mine.locked():
+                working.pop(key, None)
+
     @app.post("/api/check", dependencies=auth)
     def check(
         db: Db,
@@ -392,6 +409,28 @@ def create_app(settings: Settings | None = None, provider: LLMProvider | None = 
         strokes: Annotated[str | None, Form()] = None,
         effort: Annotated[str | None, Form()] = None,
         exercise_id: Annotated[str | None, Form()] = None,
+        request_id: Annotated[str | None, Form()] = None,
+    ) -> CheckResponse:
+        """Read, verify and keep a selection. `request_id` is the notebook's own
+        id for this request: sent again after a lost connection, it brings back
+        the review already made instead of paying for a second one."""
+        check_id = (request_id or uuid.uuid4().hex).replace("-", "").lower()
+        if not re.fullmatch(r"[0-9a-f]{32}", check_id):
+            raise HTTPException(422, "El identificador de la petición no es válido.")
+        with one_at_a_time(check_id):
+            done = db.get(Check, check_id)
+            if done is not None:
+                return respond(db, done, 0.0)
+            return new_check(db, check_id, image, subject, strokes, effort, exercise_id)
+
+    def new_check(
+        db: Session,
+        check_id: str,
+        image: UploadFile,
+        subject: str,
+        strokes: str | None,
+        effort: str | None,
+        exercise_id: str | None,
     ) -> CheckResponse:
         try:
             subject_config = load_subject_cached(subject)
@@ -408,8 +447,7 @@ def create_app(settings: Settings | None = None, provider: LLMProvider | None = 
 
         llm = model(effort)
 
-        check_id = uuid.uuid4().hex
-        # The name is ours, never the client's: nothing from the request reaches the path.
+        # 32 hex digits, checked above: nothing else from the request reaches the path.
         path = images_dir / f"{check_id}.png"
         path.write_bytes(data)
 

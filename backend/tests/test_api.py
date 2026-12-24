@@ -1501,3 +1501,26 @@ def test_a_recovered_notebook_gets_the_reviews_of_its_pages_back(client, provide
         "assistant",
     ]
     assert provider.calls == calls and client.get(url).status_code == 401
+
+
+def test_repeating_a_request_after_a_lost_connection_is_not_paid_twice(client, provider):
+    import threading
+
+    request_id = "0b8f6c1e-2a47-4c5d-9e3f-1a2b3c4d5e6f"
+    data = {"subject": "general", "request_id": request_id}
+
+    # The first one is still being worked on when the notebook tries again.
+    answers = []
+    tries = [
+        threading.Thread(target=lambda: answers.append(post_check(client, data=data).json()))
+        for _ in range(3)
+    ]
+    for thread in tries:
+        thread.start()
+    for thread in tries:
+        thread.join()
+
+    assert {a["id"] for a in answers} == {request_id.replace("-", "")}
+    assert provider.calls == 1 and sorted(a["cost_usd"] for a in answers) == [0, 0, 0.05]
+    bad = post_check(client, data={"subject": "general", "request_id": "../../etc"})
+    assert bad.status_code == 422 and provider.calls == 1
