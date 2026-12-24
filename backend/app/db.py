@@ -145,6 +145,9 @@ class NotebookBackup(SQLModel, table=True):
     pages: int = 0
     strokes: int = 0
     size_bytes: int = 0
+    #: Goes up with every upload. A device says which one it started from, and is
+    #: refused if another device has uploaded since.
+    rev: int = 0
     updated_at: datetime = Field(default_factory=_now, index=True)
 
 

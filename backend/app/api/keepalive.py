@@ -34,9 +34,17 @@ class KeepAlive:
 
         messages: asyncio.Queue[dict | None] = asyncio.Queue()
 
+        async def steady() -> dict:
+            # That the client left is kept from the app: Starlette would cancel a
+            # chat half way, and an answer already paid for would not be stored.
+            message = await receive()
+            if message["type"] == "http.disconnect":
+                await asyncio.Event().wait()
+            return message
+
         async def work() -> None:
             try:
-                await self.app(scope, receive, messages.put)
+                await self.app(scope, steady, messages.put)
             finally:
                 await messages.put(None)  # nothing else is coming
 

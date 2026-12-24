@@ -256,3 +256,38 @@ def test_an_outcome_that_cannot_be_noted_does_not_end_the_daily_runs(settings, m
 
     assert backup.run_once(settings, NOW)["ok"] is True
     assert backup.due(settings, NOW) is True
+
+
+def test_while_the_remote_is_away_the_retries_do_not_fill_the_disk(settings, monkeypatch):
+    fill(settings)
+    remote = Settings(
+        anthropic_api_key="x", app_token="t", data_dir=settings.data_dir, backup_remote="r2:paso"
+    )
+    folder = settings.resolved_backup_dir
+    folder.mkdir(parents=True)
+    (folder / name(400)).write_bytes(b"old")
+    (folder / name(401)).write_bytes(b"older")
+
+    def away(*args):
+        raise backup.BackupError("R2 no responde")
+
+    monkeypatch.setattr(backup, "_rclone", away)
+    for hour in range(48):
+        status = backup.run_once(remote, NOW + timedelta(hours=hour))
+        assert status["ok"] is False and "R2" in status["detail"]
+
+    kept = sorted(p.name for p in folder.glob("*.tar.gz"))
+    assert name(401) not in kept
+    assert len(kept) <= 4  # one new archive a day, not one per retry
+
+    # Back again: the archive that was waiting is the one that goes up.
+    there: list[str] = []
+
+    def back(*args):
+        if args[0] == "copy":
+            there.append(args[1].rsplit("/", 1)[1])
+        return "\n".join(there)
+
+    monkeypatch.setattr(backup, "_rclone", back)
+    done = backup.run_once(remote, NOW + timedelta(hours=48))
+    assert done["ok"] is True and there == [done["archive"]]

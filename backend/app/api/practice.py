@@ -12,6 +12,7 @@ A page with only the statement on it is not an attempt.
 
 import uuid
 from collections.abc import Callable
+from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
@@ -22,7 +23,7 @@ from sqlmodel import Session, select
 
 from app.api.common import UsageSummary
 from app.api.errors import _subject
-from app.db import Check, ErrorEntry, Exercise, PracticeSession
+from app.db import Check, ErrorEntry, Exercise, PracticeSession, current_steps
 from app.llm.base import LLMProvider, ProviderError
 from app.schemas import Step, Usage, VerificationResult
 from app.subjects.loader import SubjectConfig
@@ -35,6 +36,7 @@ from app.tutor.practice import (
     NoExercisesError,
     Weakness,
     attempt_outcome,
+    build_exam,
     build_practice,
 )
 
@@ -92,6 +94,15 @@ class GenerateRequest(BaseModel):
     count: int = PydanticField(default=4, ge=MIN_EXERCISES, le=MAX_EXERCISES)
     exam: bool = False
     effort: str | None = None
+    #: The app's id for this request. Repeated after a lost connection, it brings
+    #: back the round already made instead of paying for another.
+    request_id: str | None = PydanticField(default=None, pattern=r"^[0-9a-f]{32}$")
+    #: An exam from the student's notes instead of the error bank: reviews made on
+    #: them, and the text of imported pages.
+    check_ids: list[str] = PydanticField(default=[], max_length=80)
+    notes: list[str] = PydanticField(default=[], max_length=80)
+    #: Which subject configuration reads them.
+    subject: str | None = None
 
 
 @dataclass
@@ -103,6 +114,7 @@ class Core:
     charge: Callable[[Session, str, Usage | None], float]
     summary: Callable[[Session], UsageSummary]
     verifier_for: Callable[[SubjectConfig, list[float]], VerifyFn]
+    one_at_a_time: Callable[[str], AbstractContextManager[None]]
 
 
 def _label(subject: SubjectConfig | None, error_type: str | None) -> str | None:
@@ -250,9 +262,31 @@ def add_practice_routes(app: FastAPI, Db, auth: list, core: Core) -> None:
     @app.post("/api/review/generate", dependencies=auth)
     def generate(db: Db, body: GenerateRequest) -> PracticeOut:
         """A round of practice for one subject, weighted by its pending mistakes."""
+        round_id = body.request_id or uuid.uuid4().hex
+        with core.one_at_a_time(f"round:{round_id}"):
+            done = db.get(PracticeSession, round_id)
+            return reply(db, done, 0.0) if done else write_round(db, body, round_id)
+
+    def material_of(db: Session, body: GenerateRequest) -> list[str]:
+        """What the notes say: each review's lines as they stand now, then the imported text."""
+        found = []
+        for check_id in body.check_ids:
+            check = db.get(Check, check_id)
+            if check is not None:
+                steps, _ = current_steps(check)
+                found.append("\n".join(step.latex for step in steps if step.legible))
+        return found + body.notes
+
+    def write_round(db: Session, body: GenerateRequest, round_id: str) -> PracticeOut:
         name = body.subject_name.strip()
-        slug, weaknesses = weaknesses_of(db, name)
+        from_notes = bool(body.check_ids or body.notes)
+        if from_notes:
+            slug, weaknesses = body.subject or "general", []
+        else:
+            slug, weaknesses = weaknesses_of(db, name)
         subject = _subject(slug) if slug else None
+        if subject is None and from_notes:
+            raise HTTPException(404, "El backend no conoce esa materia.")
         if subject is None:
             raise HTTPException(
                 422,
@@ -262,16 +296,22 @@ def add_practice_routes(app: FastAPI, Db, auth: list, core: Core) -> None:
         core.refuse_over_budget(db)
         llm = core.model(body.effort)
         try:
-            exercises, usage, prompt = build_practice(
-                subject, weaknesses, body.count, llm, core.verifier_for(subject, [])
-            )
+            verifier = core.verifier_for(subject, [])
+            if from_notes:
+                exercises, usage, prompt = build_exam(
+                    subject, material_of(db, body), body.count, llm, verifier
+                )
+            else:
+                exercises, usage, prompt = build_practice(
+                    subject, weaknesses, body.count, llm, verifier
+                )
         except NoExercisesError as exc:
             raise HTTPException(502, str(exc)) from exc
         except ProviderError as exc:
             raise HTTPException(502, str(exc)) from exc
 
         session = PracticeSession(
-            id=uuid.uuid4().hex,
+            id=round_id,
             subject=subject.slug,
             subject_name=name,
             exam=body.exam,
@@ -296,6 +336,12 @@ def add_practice_routes(app: FastAPI, Db, auth: list, core: Core) -> None:
         db.add_all(rows)
         cost = core.charge(db, "practice", usage)
         db.commit()
+        return reply(db, session, cost)
+
+    def reply(db: Session, session: PracticeSession, cost: float) -> PracticeOut:
+        rows = db.exec(
+            select(Exercise).where(Exercise.session_id == session.id).order_by(Exercise.position)
+        ).all()
         created = session.created_at
         return PracticeOut(
             id=session.id,

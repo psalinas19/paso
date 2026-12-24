@@ -2,8 +2,11 @@
 
 The iPad writes; the server keeps. Each notebook is stored as the same
 `.paso.json` the app exports, so a copy can be opened by hand, imported into
-another install, or read by a future app. Upload only, no merging: there is
-one device (SPEC 3), and the last upload is the notebook.
+another install, or read by a future app.
+
+Several devices may write the same notebook (ADR 0016). The server never merges:
+each upload says which revision it was made from, and one made from an old
+revision is refused with 409. The device then fetches, merges and tries again.
 
 Two safeguards against a bad upload replacing a good copy: the previous
 version is kept beside the new one, and the daily backup of the whole data
@@ -16,6 +19,7 @@ directory (app/backup.py) keeps older ones.
 import json
 import os
 import re
+import threading
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, Any
@@ -43,6 +47,7 @@ class BackupOut(BaseModel):
     pages: int
     strokes: int
     size_bytes: int
+    rev: int
     updated_at: datetime
 
 
@@ -60,6 +65,7 @@ def describe(row: NotebookBackup) -> BackupOut:
         pages=row.pages,
         strokes=row.strokes,
         size_bytes=row.size_bytes,
+        rev=row.rev,
         updated_at=updated if updated.tzinfo else updated.replace(tzinfo=UTC),
     )
 
@@ -78,9 +84,22 @@ def pages_of_copy(folder: Path, notebook_id: str) -> set[str]:
     return {page_id for page_id in ids if isinstance(page_id, str)}
 
 
+def assets_of_copy(path: Path) -> list[Path]:
+    """The pictures (imported pages) of one notebook: no other one uses them."""
+    try:
+        pages = json.loads(path.read_text(encoding="utf-8"))["pages"]
+        ids = [str(p["page"].get("asset_id") or "") for p in pages]
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return []
+    folder = path.parent.parent / "assets"
+    return [f for i in ids if NOTEBOOK_ID.fullmatch(i) for f in folder.glob(f"{i}.*")]
+
+
 def add_notebook_routes(app: FastAPI, Db, auth: list, folder: Path) -> None:
     """Register the notebook backups. They live as files under `folder`."""
     folder.mkdir(parents=True, exist_ok=True)
+    # One upload at a time: checking the revision and writing the file are one step.
+    writing = threading.Lock()
 
     def path_of(notebook_id: str) -> Path:
         if not NOTEBOOK_ID.fullmatch(notebook_id):
@@ -98,8 +117,10 @@ def add_notebook_routes(app: FastAPI, Db, auth: list, folder: Path) -> None:
         notebook_id: str,
         export: Annotated[dict[str, Any], Body()],
         semester: str = "",
+        base: int | None = None,
     ) -> BackupOut:
-        """Keep this version of a notebook. `export` is the app's `.paso.json`."""
+        """Keep this version of a notebook. `export` is the app's `.paso.json`;
+        `base` is the revision it was made from, 0 for a notebook new to the server."""
         path = path_of(notebook_id)
         pages = export.get("pages")
         notebook = export.get("notebook")
@@ -109,6 +130,16 @@ def add_notebook_routes(app: FastAPI, Db, auth: list, folder: Path) -> None:
             raise HTTPException(422, "El respaldo es de otro cuaderno.")
         if not all(isinstance(p, dict) and isinstance(p.get("strokes"), list) for p in pages):
             raise HTTPException(422, "El respaldo trae una página que no se puede leer.")
+        with writing:
+            return keep(db, notebook_id, path, export, notebook, pages, semester, base)
+
+    def keep(db, notebook_id, path, export, notebook, pages, semester, base) -> BackupOut:
+        row = db.get(NotebookBackup, notebook_id)
+        current = row.rev if row else 0
+        if row and base is not None and base != current:
+            raise HTTPException(409, "Otro dispositivo cambió este cuaderno. Hay que mezclar.")
+        # Written inside the file too: whoever reads it knows which revision it is.
+        export["rev"] = current + 1
         data = json.dumps(export, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
         if len(data) > MAX_NOTEBOOK_BYTES:
             raise HTTPException(413, "El cuaderno es demasiado grande para respaldarlo de una vez.")
@@ -122,7 +153,8 @@ def add_notebook_routes(app: FastAPI, Db, auth: list, folder: Path) -> None:
         os.replace(fresh, path)
 
         subject = export.get("subject")
-        row = db.get(NotebookBackup, notebook_id) or NotebookBackup(id=notebook_id, title="")
+        row = row or NotebookBackup(id=notebook_id, title="")
+        row.rev = current + 1
         row.title = _name(notebook.get("title")) or "Cuaderno"
         row.subject_name = _name(subject.get("name")) if isinstance(subject, dict) else ""
         row.semester_name = _name(semester)
@@ -150,8 +182,9 @@ def add_notebook_routes(app: FastAPI, Db, auth: list, folder: Path) -> None:
         row = db.get(NotebookBackup, notebook_id)
         if row is None:
             raise HTTPException(404, "Ese cuaderno no existe en el servidor.")
+        pictures = assets_of_copy(path)
         db.delete(row)
         db.commit()
-        for stale in (path, path.with_suffix(".prev")):
+        for stale in (path, path.with_suffix(".prev"), *pictures):
             stale.unlink(missing_ok=True)
         return {"ok": True}

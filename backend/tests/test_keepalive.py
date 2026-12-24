@@ -61,3 +61,45 @@ def test_a_chat_that_is_thinking_sends_comments_between_events(client):
     assert ": sigo aqui\n\n" in text
     events = [b for b in text.split("\n\n") if b.startswith("event:")]
     assert [json.loads(b.split("data: ")[1]) for b in events] == [{"text": "a"}, {}]
+
+
+def test_an_answer_whose_reader_left_is_still_finished_and_stored():
+    """The iPad locks half way through a chat: what was paid for must be kept."""
+    import asyncio
+
+    stored = []
+    app = FastAPI()
+    app.add_middleware(KeepAlive)
+
+    @app.post("/chat")
+    def chat():
+        def events():
+            yield "event: delta\n\n"
+            time.sleep(0.2)
+            stored.append("answer")
+            yield "event: done\n\n"
+
+        return StreamingResponse(events(), media_type="text/event-stream")
+
+    async def run():
+        inbox = [{"type": "http.request", "body": b"", "more_body": False}]
+
+        async def receive():
+            if inbox:
+                return inbox.pop()
+            await asyncio.sleep(0.05)
+            return {"type": "http.disconnect"}
+
+        async def send(message):
+            pass
+
+        scope = {
+            "type": "http", "method": "POST", "path": "/chat", "raw_path": b"/chat",
+            "query_string": b"", "headers": [], "asgi": {"version": "3.0", "spec_version": "2.3"},
+            "http_version": "1.1", "scheme": "http", "server": ("t", 80), "client": ("c", 1),
+            "root_path": "",
+        }  # fmt: skip
+        await asyncio.wait_for(app(scope, receive, send), 5)
+
+    asyncio.run(run())
+    assert stored == ["answer"]

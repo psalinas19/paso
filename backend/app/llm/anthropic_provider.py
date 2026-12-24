@@ -53,7 +53,9 @@ class AnthropicProvider(LLMProvider):
         model: str,
         api_key: str | None = None,
         client: anthropic.Anthropic | None = None,
-        timeout: float = 120.0,
+        # The SDK sends a timed-out request again, and the first one is paid for
+        # all the same: better to wait. The notebook waits a little longer still.
+        timeout: float = 600.0,
         effort: str | None = None,
         chat_model: str | None = None,
     ) -> None:
@@ -291,6 +293,8 @@ class AnthropicProvider(LLMProvider):
             raise ProviderError(f"El API respondió {exc.status_code}: {exc.message}") from exc
         except anthropic.APIConnectionError as exc:
             raise ProviderError(f"No se pudo conectar con el API: {exc}") from exc
+        except ValueError as exc:  # pydantic's and json's: the output did not fit the schema
+            raise ProviderError("El modelo devolvió una respuesta mal formada. Repite.") from exc
 
         latency_ms = int((time.perf_counter() - started) * 1000)
 

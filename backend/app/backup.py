@@ -38,7 +38,7 @@ SUFFIX = ".tar.gz"
 STAMP = "%Y%m%d-%H%M%S"
 STATUS_FILE = "status.json"
 #: What an archive holds besides the database, relative to the data directory.
-FOLDERS = ("images", "notebooks")
+FOLDERS = ("images", "notebooks", "assets")
 MANIFEST = "manifest.json"
 DATABASE = "paso.db"
 
@@ -185,8 +185,10 @@ def remote_names(remote: str) -> list[str]:
     return [line.strip() for line in _rclone("lsf", remote).splitlines() if stamp_of(line.strip())]
 
 
-def prune(settings: Settings, now: datetime | None = None) -> list[str]:
-    """Apply the retention policy here and on the remote. Returns what was removed here."""
+def prune(settings: Settings, now: datetime | None = None, remote: bool = True) -> list[str]:
+    """Apply the retention policy here and, with `remote`, on the remote.
+
+    Returns what was removed here."""
     now = now or datetime.now(UTC)
     policy = (settings.backup_keep_days, settings.backup_keep_weeks, settings.backup_keep_months)
     folder = settings.resolved_backup_dir
@@ -194,7 +196,7 @@ def prune(settings: Settings, now: datetime | None = None) -> list[str]:
     gone = to_delete(local, now, *policy)
     for name in gone:
         (folder / name).unlink(missing_ok=True)
-    if settings.backup_remote:
+    if remote and settings.backup_remote:
         # Decided from the remote's own listing, never by mirroring this disk:
         # a fresh server with an empty folder must not empty the remote.
         for name in to_delete(remote_names(settings.backup_remote), now, *policy):
@@ -295,17 +297,33 @@ def read_status(settings: Settings) -> dict:
         return {}
 
 
+def _unsent(settings: Settings, now: datetime) -> Path | None:
+    """Today's archive, if the last run made it and could not upload it: the hourly
+    retry sends that one instead of piling up a new one each time."""
+    last = read_status(settings)
+    name = last.get("archive") or ""
+    made = stamp_of(name)
+    path = settings.resolved_backup_dir / name
+    if last.get("ok") or last.get("remote") or made is None or not path.is_file():
+        return None
+    return path if now - made < timedelta(hours=23) else None
+
+
 def run_once(settings: Settings, now: datetime | None = None) -> dict:
     """One full backup: archive, upload, prune. Never raises: the outcome is the status."""
     now = now or datetime.now(UTC)
     status = {"ok": False, "at": now.isoformat(), "archive": "", "remote": False, "detail": ""}
     try:
-        archive = create(settings, now)
+        archive = _unsent(settings, now) or create(settings, now)
         status["archive"] = archive.name
-        if settings.backup_remote:
-            push(settings, archive)
-            status["remote"] = True
-        prune(settings, now)
+        try:
+            if settings.backup_remote:
+                push(settings, archive)
+                status["remote"] = True
+        finally:
+            # Also when the upload fails: old archives must not fill the disk
+            # the notes live on while the remote is away.
+            prune(settings, now, remote=status["remote"])
         status["ok"] = True
         if not settings.backup_remote:
             status["detail"] = "Sin almacenamiento externo: el respaldo está solo en este servidor."

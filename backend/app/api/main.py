@@ -30,6 +30,7 @@ from PIL import UnidentifiedImageError
 from pydantic import BaseModel
 from sqlmodel import Session, func, select
 
+from app.api.assets import add_asset_routes
 from app.api.common import UsageSummary
 from app.api.errors import ErrorOut, add_error_routes, entries_of, follow_correction
 from app.api.keepalive import KeepAlive
@@ -92,6 +93,7 @@ EFFORTS = frozenset({"low", "medium", "high"})
 
 #: A selection is a PNG of pen strokes on white; a few hundred KB is typical.
 MAX_UPLOAD_BYTES = 8 * 1024 * 1024
+MAX_STROKES_BYTES = 40 * 1024 * 1024
 
 
 class ChatLine(BaseModel):
@@ -387,19 +389,31 @@ def create_app(settings: Settings | None = None, provider: LLMProvider | None = 
             usage=summary(db),
         )
 
-    # Requests being worked on, by id, so that a repeat waits for the first one.
-    working: dict[str, threading.Lock] = {}
+    # Requests being worked on, by id, and how many hold or wait for each.
+    working: dict[str, tuple[threading.Lock, int]] = {}
     working_lock = threading.Lock()
 
     @contextmanager
     def one_at_a_time(key: str) -> Iterator[None]:
+        """A repeat of a paid request waits for the first one, and finds it done."""
         with working_lock:
-            mine = working.setdefault(key, threading.Lock())
-        with mine:
+            lock, waiting = working.get(key, (threading.Lock(), 0))
+            working[key] = (lock, waiting + 1)
+        try:
+            with lock:
+                yield
+        finally:
+            with working_lock:
+                lock, waiting = working.pop(key)
+                if waiting > 1:
+                    working[key] = (lock, waiting - 1)
+
+    def alone(check_id: str) -> Iterator[None]:
+        with one_at_a_time(f"help:{check_id}"):
             yield
-        with working_lock:
-            if not mine.locked():
-                working.pop(key, None)
+
+    # Helps are paid once and then kept: two at the same time would both pay.
+    paid = [*auth, Depends(alone)]
 
     @app.post("/api/check", dependencies=auth)
     def check(
@@ -407,6 +421,7 @@ def create_app(settings: Settings | None = None, provider: LLMProvider | None = 
         image: UploadFile,
         subject: Annotated[str, Form()],
         strokes: Annotated[str | None, Form()] = None,
+        strokes_file: UploadFile | None = None,
         effort: Annotated[str | None, Form()] = None,
         exercise_id: Annotated[str | None, Form()] = None,
         request_id: Annotated[str | None, Form()] = None,
@@ -421,6 +436,12 @@ def create_app(settings: Settings | None = None, provider: LLMProvider | None = 
             done = db.get(Check, check_id)
             if done is not None:
                 return respond(db, done, 0.0)
+            if strokes_file is not None:
+                # As a file: a form field stops at 1 MB, which a full page goes over.
+                raw = strokes_file.file.read(MAX_STROKES_BYTES + 1)
+                if len(raw) > MAX_STROKES_BYTES:
+                    raise HTTPException(413, "Es demasiada tinta para una sola revisión.")
+                strokes = raw.decode("utf-8", errors="replace")
             return new_check(db, check_id, image, subject, strokes, effort, exercise_id)
 
     def new_check(
@@ -558,7 +579,7 @@ def create_app(settings: Settings | None = None, provider: LLMProvider | None = 
         row, _ = stored(db, check_id)
         return respond(db, row, 0.0)
 
-    @app.post("/api/checks/{check_id}/steps/{step_id}", dependencies=auth)
+    @app.post("/api/checks/{check_id}/steps/{step_id}", dependencies=paid)
     def correct(
         db: Db,
         check_id: str,
@@ -617,7 +638,7 @@ def create_app(settings: Settings | None = None, provider: LLMProvider | None = 
         db.commit()
         return respond(db, row, cost, usage.latency_ms, verifying, progress)
 
-    @app.post("/api/checks/{check_id}/hint", dependencies=auth)
+    @app.post("/api/checks/{check_id}/hint", dependencies=paid)
     def hint(db: Db, check_id: str, effort: Annotated[str | None, Form()] = None) -> CheckResponse:
         """Level 1 (SPEC 2.5): which step fails and a nudge, without the answer."""
         row, subject_config = stored(db, check_id)
@@ -668,7 +689,7 @@ def create_app(settings: Settings | None = None, provider: LLMProvider | None = 
 
         return run
 
-    @app.post("/api/checks/{check_id}/level/2", dependencies=auth)
+    @app.post("/api/checks/{check_id}/level/2", dependencies=paid)
     def explain(
         db: Db, check_id: str, effort: Annotated[str | None, Form()] = None
     ) -> CheckResponse:
@@ -702,7 +723,7 @@ def create_app(settings: Settings | None = None, provider: LLMProvider | None = 
         db.commit()
         return respond(db, row, cost, usage.latency_ms, sum(spent))
 
-    @app.post("/api/checks/{check_id}/solve", dependencies=auth)
+    @app.post("/api/checks/{check_id}/solve", dependencies=paid)
     def solve(db: Db, check_id: str, effort: Annotated[str | None, Form()] = None) -> CheckResponse:
         """Level 3 (SPEC 6.4): the worked solution, verified before it is shown."""
         row, subject_config = stored(db, check_id)
@@ -855,6 +876,7 @@ def create_app(settings: Settings | None = None, provider: LLMProvider | None = 
     add_error_routes(app, Db, auth)
     add_search_routes(app, Db, auth)
     add_notebook_routes(app, Db, auth, settings.data_dir / "notebooks")
+    add_asset_routes(app, auth, settings.data_dir / "assets")
     add_practice_routes(
         app,
         Db,
@@ -865,6 +887,7 @@ def create_app(settings: Settings | None = None, provider: LLMProvider | None = 
             charge=charge,
             summary=summary,
             verifier_for=verifier_for,
+            one_at_a_time=one_at_a_time,
         ),
     )
     return app

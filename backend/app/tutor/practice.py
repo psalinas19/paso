@@ -19,7 +19,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 
 from app.config import PROMPTS_DIR
-from app.llm.base import ExerciseDraft, LLMProvider, PromptSpec
+from app.llm.base import ExerciseDraft, LLMProvider, PracticeDraft, PromptSpec
 from app.recognition.service import repair_steps
 from app.schemas import (
     PracticeExercise,
@@ -33,6 +33,9 @@ from app.subjects.loader import SubjectConfig
 from app.tutor.common import VerifyFn, tutor_prompt
 
 PRACTICE_PROMPT = PROMPTS_DIR / "practice.system.md"
+NOTES_PROMPT = PROMPTS_DIR / "practice.notes.system.md"
+#: How much of the notes goes to the model: about ten full pages.
+MAX_MATERIAL_CHARS = 16_000
 
 MIN_EXERCISES, MAX_EXERCISES = 3, 5
 #: Clean attempts in a row at one type of mistake before it counts as overcome.
@@ -139,7 +142,39 @@ def build_practice(
         raise NoExercisesError("No hay errores pendientes de los que partir.")
     prompt = tutor_prompt(PRACTICE_PROMPT, subject)
     draft = provider.write_exercises(prompt, build_instruction(slots))
+    return _accepted(draft, slots, verify_steps), draft.usage, prompt
 
+
+def build_exam(
+    subject: SubjectConfig,
+    material: list[str],
+    count: int,
+    provider: LLMProvider,
+    verify_steps: VerifyFn,
+) -> tuple[list[PracticeExercise], Usage, PromptSpec]:
+    """Exam-style exercises on what the student's own notes cover. They target no
+    mistake of the bank, so they move no streak; everything else is the same."""
+    kept, room = [], MAX_MATERIAL_CHARS
+    for piece in (p.strip() for p in material):
+        if piece and room > 0:
+            kept.append(piece[:room])
+            room -= len(piece)
+    if not kept:
+        raise NoExercisesError("Esos apuntes no tienen nada que se haya podido leer.")
+    count = max(MIN_EXERCISES, min(MAX_EXERCISES, count))
+    pieces = "\n\n".join(f"<apunte numero={n}>\n{p}\n</apunte>" for n, p in enumerate(kept, 1))
+    prompt = tutor_prompt(NOTES_PROMPT, subject)
+    draft = provider.write_exercises(
+        prompt, f"{pieces}\n\nEscribe {count} ejercicios. Sigue las reglas del sistema."
+    )
+    slots = [Weakness(error_type=None, label="")] * count
+    return _accepted(draft, slots, verify_steps), draft.usage, prompt
+
+
+def _accepted(
+    draft: PracticeDraft, slots: list[Weakness], verify_steps: VerifyFn
+) -> list[PracticeExercise]:
+    """The exercises whose own answer the verifier does not refute."""
     kept: dict[int, PracticeExercise] = {}
     for exercise in draft.exercises:
         statement = exercise.statement.strip()
@@ -163,7 +198,7 @@ def build_practice(
         raise NoExercisesError(
             "El modelo no produjo ningún ejercicio que pasara la comprobación. Intenta de nuevo."
         )
-    return [kept[slot] for slot in sorted(kept)], draft.usage, prompt
+    return [kept[slot] for slot in sorted(kept)]
 
 
 def attempt_outcome(steps: list[Step], verification: VerificationResult) -> str | None:
