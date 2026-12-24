@@ -18,10 +18,12 @@ const WIDTH = 300;
  * said about that step and, kept apart from it, what the model has said so far.
  * Asking for more is a button; nothing here spends on its own.
  */
-export function MarkCard({ open, review, pinned, onPin, onHint, onOpenReview, onClose }: {
+export function MarkCard({ open, review, pinned, bounds, onPin, onHint, onOpenReview, onClose }: {
   open: OpenMark;
   review: Review;
   pinned: boolean;
+  /** Size of the surface it floats over. */
+  bounds: { width: number; height: number };
   onPin: () => void;
   onHint: () => Promise<void>;
   onOpenReview: () => void;
@@ -49,10 +51,10 @@ export function MarkCard({ open, review, pinned, onPin, onHint, onOpenReview, on
   };
 
   // Its step scrolled out of sight: a pinned card waits at the edge, the other goes with it.
-  if (!pinned && (open.y < 0 || open.y > window.innerHeight || open.x < 0 || open.x > window.innerWidth)) return null;
+  if (!pinned && (open.y < 0 || open.y > bounds.height || open.x < 0 || open.x > bounds.width)) return null;
   // Beside the mark, and always fully on screen.
-  const left = Math.max(8, Math.min(window.innerWidth - WIDTH - 8, open.x + 18));
-  const top = Math.max(70, Math.min(window.innerHeight - 260, open.y - 24));
+  const left = Math.max(8, Math.min(bounds.width - WIDTH - 8, open.x + 18));
+  const top = Math.max(70, Math.min(bounds.height - 260, open.y - 24));
   return (
     <aside className={`mark-card ${mark.tone}`} style={{ left, top, width: WIDTH }} aria-label={title}>
       <header>

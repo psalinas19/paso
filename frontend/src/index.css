@@ -1,3 +1,8 @@
+:root {
+  /* What the clock and the battery cover. Nothing, for what sits under the tab strip. */
+  --safe-top: env(safe-area-inset-top, 0px);
+}
+
 html,
 body {
   margin: 0;
@@ -54,10 +59,10 @@ body {
 
 .toolbar {
   position: fixed;
-  top: calc(8px + env(safe-area-inset-top));
+  top: calc(8px + var(--safe-top));
   left: 50%;
   transform: translateX(-50%);
-  max-width: calc(100vw - 16px);
+  max-width: calc(100% - 16px);
   box-sizing: border-box;
   display: flex;
   align-items: center;
@@ -119,7 +124,7 @@ body {
 
 .menu {
   position: fixed;
-  inset: calc(64px + env(safe-area-inset-top)) auto auto 50%;
+  inset: calc(64px + var(--safe-top)) auto auto 50%;
   transform: translateX(-50%);
   margin: 0;
   padding: 6px;
@@ -293,9 +298,9 @@ body {
 .review {
   position: fixed;
   inset: 0 0 0 auto;
-  width: min(400px, 92vw);
+  width: min(400px, 92%);
   box-sizing: border-box;
-  padding: calc(12px + env(safe-area-inset-top)) max(16px, env(safe-area-inset-right))
+  padding: calc(12px + var(--safe-top)) max(16px, env(safe-area-inset-right))
     calc(16px + env(safe-area-inset-bottom)) 16px;
   overflow-y: auto;
   background: #fff;
@@ -567,7 +572,7 @@ html:has(.library) body {
 .library {
   min-height: 100dvh;
   box-sizing: border-box;
-  padding: calc(24px + env(safe-area-inset-top)) max(24px, env(safe-area-inset-right)) 48px
+  padding: calc(24px + var(--safe-top)) max(24px, env(safe-area-inset-right)) 48px
     max(24px, env(safe-area-inset-left));
   color: #1f2a44;
 }
@@ -834,7 +839,9 @@ html:has(.library) body {
   left: 50%;
   bottom: calc(16px + env(safe-area-inset-bottom));
   transform: translateX(-50%);
-  max-width: min(90vw, 480px);
+  width: max-content;
+  max-width: min(90%, 480px);
+  box-sizing: border-box;
   padding: 10px 16px;
   border-radius: 10px;
   background: #1f2a44;
@@ -870,9 +877,9 @@ html:has(.library) body {
   position: fixed;
   inset: 0 auto 0 0;
   width: 340px;
-  max-width: 92vw;
+  max-width: 92%;
   box-sizing: border-box;
-  padding: calc(12px + env(safe-area-inset-top)) 12px calc(12px + env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+  padding: calc(12px + var(--safe-top)) 12px calc(12px + env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
   overflow-y: auto;
   background: #f4f2ed;
   color: #1f2a44;
@@ -929,7 +936,7 @@ html:has(.library) body {
 .mark-card {
   position: fixed;
   box-sizing: border-box;
-  max-height: 60dvh;
+  max-height: 60%;
   overflow-y: auto;
   padding: 10px 12px 12px;
   border-radius: 14px;
@@ -1322,10 +1329,10 @@ html:has(.library) body {
 /* The statement of the exercise on the page in view: under the toolbar, foldable. */
 .exercise {
   position: fixed;
-  top: calc(64px + env(safe-area-inset-top));
+  top: calc(64px + var(--safe-top));
   left: 50%;
   transform: translateX(-50%);
-  width: min(560px, calc(100vw - 24px));
+  width: min(560px, calc(100% - 24px));
   box-sizing: border-box;
   border-radius: 12px;
   border-left: 4px solid #475467;
@@ -1488,8 +1495,8 @@ html:has(.library) body {
 .plot-card {
   position: fixed;
   width: 344px;
-  max-width: calc(100vw - 16px);
-  max-height: calc(100dvh - 24px);
+  max-width: calc(100% - 16px);
+  max-height: calc(100% - 24px);
   box-sizing: border-box;
   overflow-y: auto;
   padding: 0 12px 10px;
@@ -1705,4 +1712,355 @@ html:has(.library) body {
 .chat form textarea {
   flex: 1 1 180px;
   min-width: 0;
+}
+
+/* --- open notebooks: tabs, and one or two pages ----------------------------- */
+
+.panes {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  background: #b9bdc7;
+}
+
+.panes.two {
+  gap: 2px;
+}
+
+@media (orientation: portrait) {
+  .panes.two {
+    flex-direction: column;
+  }
+}
+
+/* Everything a notebook shows is placed against its own half: `contain` makes
+   the pane the reference of what is `position: fixed` inside it. */
+.pane {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  contain: layout paint;
+  background: #e9e6df;
+}
+
+/* Which half a tab opens into. */
+.pane.focused::after {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  height: 3px;
+  background: #1d4ed8;
+  pointer-events: none;
+}
+
+.panes.tabbed {
+  top: calc(44px + env(safe-area-inset-top, 0px));
+  --safe-top: 0px;
+}
+
+.tabs {
+  position: fixed;
+  inset: 0 0 auto;
+  display: flex;
+  align-items: stretch;
+  gap: 4px;
+  box-sizing: content-box;
+  height: 44px;
+  padding: env(safe-area-inset-top, 0px) max(8px, env(safe-area-inset-right)) 0 max(8px, env(safe-area-inset-left));
+  background: #d6d3cb;
+  color: #1f2a44;
+  font-size: 15px;
+}
+
+.tabs ul {
+  display: flex;
+  flex: 1;
+  gap: 2px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  overflow-x: auto;
+  list-style: none;
+  scrollbar-width: none;
+}
+
+.tabs li {
+  display: flex;
+  flex: 0 1 220px;
+  min-width: 120px;
+  align-items: stretch;
+  border-radius: 10px 10px 0 0;
+}
+
+.tabs li.shown {
+  background: #e9e6df;
+}
+
+.tabs button {
+  min-width: 44px;
+  padding: 0 10px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.tabs li button:first-child {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-align: left;
+  text-overflow: ellipsis;
+}
+
+.tabs [aria-current="page"] {
+  font-weight: 600;
+}
+
+.tabs .close {
+  color: #667085;
+}
+
+.tabs button:focus-visible {
+  outline: 2px solid #1d4ed8;
+  outline-offset: -2px;
+}
+
+/* --- Python cells ----------------------------------------------------------- */
+
+/* One layer in page units, moved and scaled with the paper. Only the cells take touches. */
+.cells {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 0;
+  height: 0;
+  transform-origin: 0 0;
+}
+
+.cell {
+  position: absolute;
+  box-sizing: border-box;
+  border: 1px solid #cdd3df;
+  border-radius: 6px;
+  background: #fff;
+  box-shadow: 0 1px 4px rgb(0 0 0 / 0.12);
+  color: #1f2a44;
+  font-size: 9px;
+}
+
+/* The handle it is moved by. */
+.cell header {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 26px;
+  padding: 0 4px 0 8px;
+  cursor: grab;
+  touch-action: none;
+}
+
+.cell header .muted {
+  flex: 1;
+  overflow: hidden;
+  font-size: 8px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cell button {
+  min-width: 26px;
+  min-height: 24px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.cell button.run {
+  background: #1d4ed8;
+  color: #fff;
+  font-weight: 600;
+}
+
+.cell textarea,
+.cell pre {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  margin: 0;
+  padding: 6px;
+  border: 0;
+  font: 8px/11px ui-monospace, Menlo, monospace;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.cell textarea {
+  min-height: 34px;
+  overflow: hidden;
+  border-radius: 0;
+  outline: none;
+  resize: none;
+  background: #eef1f6;
+  color: #1f2a44;
+}
+
+.cell textarea:focus {
+  box-shadow: inset 0 0 0 1px #1d4ed8;
+}
+
+.cell .output.bad pre {
+  color: #b42318;
+}
+
+.cell .output p {
+  margin: 0;
+  padding: 6px;
+  font-size: 8px;
+}
+
+.cell .output img {
+  display: block;
+  width: 100%;
+  border-radius: 0 0 5px 5px;
+}
+
+.cell .widen {
+  position: absolute;
+  inset: 26px -8px 0 auto;
+  width: 14px;
+  cursor: ew-resize;
+  touch-action: none;
+}
+
+/* --- map of what the notes cover -------------------------------------------- */
+
+.library.map > .chart {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 280px;
+  gap: 16px;
+  max-width: 1200px;
+}
+
+.map select {
+  min-height: 44px;
+  padding: 0 10px;
+  border: 1px solid #b9c0cf;
+  border-radius: 10px;
+  background: #fff;
+  color: inherit;
+  font: inherit;
+  font-size: 16px;
+}
+
+.chart svg {
+  width: 100%;
+  height: min(72dvh, 760px);
+  border-radius: 14px;
+  background: #fff;
+  touch-action: none;
+}
+
+.chart line {
+  stroke: #c3c9d6;
+  stroke-width: 1.5;
+}
+
+.chart .concept circle {
+  fill: #1d4ed8;
+}
+
+.chart .page rect {
+  fill: #fff;
+  stroke: #475467;
+  stroke-width: 2;
+}
+
+.chart g {
+  cursor: pointer;
+}
+
+/* A target the size of a finger around small marks. */
+.chart g circle.reach {
+  fill: transparent;
+}
+
+.chart text {
+  fill: #1f2a44;
+  font-size: 17px;
+  font-weight: 600;
+  /* Readable over the lines. */
+  paint-order: stroke;
+  stroke: #fff;
+  stroke-width: 4px;
+}
+
+.chart .dim {
+  opacity: 0.18;
+}
+
+.chart .page.picked rect {
+  fill: #1d4ed8;
+  stroke: #1d4ed8;
+}
+
+.chart .concept.picked circle:not(.reach) {
+  fill: #1f2a44;
+}
+
+.chart aside {
+  max-height: min(72dvh, 760px);
+  overflow-y: auto;
+}
+
+.chart aside ul {
+  margin: 6px 0 16px;
+  padding: 0;
+  list-style: none;
+}
+
+.chart aside li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 44px;
+}
+
+.chart aside .link {
+  text-align: left;
+}
+
+@media (max-width: 760px) {
+  .library.map > .chart {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .chart svg {
+    height: 52dvh;
+  }
+
+  .chart aside {
+    max-height: none;
+  }
+}
+
+.library .how {
+  margin-top: 8px;
+  color: #475467;
+  font-size: 14px;
+}
+
+.library .how summary {
+  min-height: 32px;
+  cursor: pointer;
 }

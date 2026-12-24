@@ -5,15 +5,19 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
  * calls the model, so it is a button with its price said, never automatic.
  */
 export function PracticeDialog({ subjectName, pending, onStart, onClose }: {
+  /** The subject to practise, or the notebook to make an exam from. */
   subjectName: string;
-  /** Mistakes still pending in this subject: what the round is built from. */
-  pending: number;
-  onStart(count: number, exam: boolean): Promise<void>;
+  /** Mistakes still pending in this subject: what the round is built from. Absent for an exam from the notes. */
+  pending?: number;
+  /** `requestId` is the same on every try, so one that was made and lost on the way is not paid again. */
+  onStart(count: number, exam: boolean, requestId: string): Promise<void>;
   onClose(): void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [count, setCount] = useState(4);
-  const [exam, setExam] = useState(false);
+  const fromNotes = pending === undefined;
+  const [exam, setExam] = useState(fromNotes);
+  const [requestId] = useState(() => crypto.randomUUID().replaceAll("-", ""));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
@@ -23,7 +27,7 @@ export function PracticeDialog({ subjectName, pending, onStart, onClose }: {
     e.preventDefault();
     setBusy(true);
     setError("");
-    onStart(count, exam).catch((failure: Error) => {
+    onStart(count, exam, requestId).catch((failure: Error) => {
       setError(failure.message);
       setBusy(false);
     });
@@ -32,11 +36,14 @@ export function PracticeDialog({ subjectName, pending, onStart, onClose }: {
   return (
     <dialog ref={dialog} className="sheet-dialog" onClose={onClose} aria-labelledby="practice-title">
       <form onSubmit={start}>
-        <h2 id="practice-title">Repasar {subjectName}</h2>
-        <p className="muted">
+        <h2 id="practice-title">{fromNotes ? `Examen de «${subjectName}»` : `Repasar ${subjectName}`}</h2>
+        {fromNotes ? <p className="muted">
+          La app escribe ejercicios tipo examen sobre lo que cubren estos apuntes: los desarrollos que revisaste y el texto de los PDF que
+          importaste. Lo que no has revisado no lo conoce. Los resuelves en un cuaderno «Repaso» y los revisas como siempre.
+        </p> : <p className="muted">
           La app escribe ejercicios nuevos que pasan por {pending === 1 ? "el error pendiente" : `tus ${pending} errores pendientes`} de esta materia: más
           ejercicios para lo que más se repite. Los resuelves en un cuaderno «Repaso» y los revisas como siempre.
-        </p>
+        </p>}
         <label>
           Ejercicios
           <select value={count} disabled={busy} onChange={(e) => setCount(Number(e.target.value))}>

@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import { db, type Review } from "../db";
+import { db, type Page, type Review } from "../db";
 import { getCheck, loadConfig, searchReviews, type CheckResponse, type SearchHit } from "../review/api";
 import { Result } from "../review/ReviewPanel";
 
@@ -67,21 +67,37 @@ export function HitRow({ hit, onShow, shown, error }: {
 
 type State = { kind: "idle" } | { kind: "loading" } | { kind: "error"; message: string } | { kind: "results"; query: string; hits: SearchHit[] };
 
+const plain = (text: string) => text.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+
+/** Imported pages whose text has every word. They are on this device, so this works without connection. */
+async function searchPages(query: string): Promise<{ page: Page; title: string; snippet: string }[]> {
+  const words = plain(query).split(/\s+/).filter(Boolean);
+  const found = (await db.pages.toArray()).filter((p) => p.text && words.every((w) => plain(p.text!).includes(w))).slice(0, 30);
+  const titles = new Map((await db.notebooks.toArray()).map((n) => [n.id, n.title]));
+  return found.map((page) => {
+    const text = page.text!.normalize("NFC"), at = Math.max(0, plain(text).indexOf(words[0]) - 40);
+    return { page, title: titles.get(page.notebook_id) ?? "", snippet: `${at ? "…" : ""}${text.slice(at, at + 140).replace(/\s+/g, " ")}…` };
+  });
+}
+
 /** Search across every review by what it says (SPEC 7). Needs the backend: the index lives there. */
 export function SearchView({ onBack, onOpen }: {
   onBack(): void;
-  onOpen(notebookId: string, pageId: string, reviewId: string): void;
+  onOpen(notebookId: string, pageId: string, reviewId?: string): void;
 }) {
   const [query, setQuery] = useState("");
   const [state, setState] = useState<State>({ kind: "idle" });
   const [remote, setRemote] = useState<Record<string, Review>>({});
   const [failed, setFailed] = useState<Record<string, string>>({});
 
+  const [imported, setImported] = useState<{ page: Page; title: string; snippet: string }[]>([]);
+
   const run = (e: FormEvent) => {
     e.preventDefault();
     const text = query.trim();
     if (!text) return;
     setState({ kind: "loading" });
+    void searchPages(text).then(setImported);
     searchReviews(loadConfig(), text).then(
       (hits) => setState({ kind: "results", query: text, hits }),
       (error: Error) => setState({ kind: "error", message: error.message }),
@@ -125,8 +141,23 @@ export function SearchView({ onBack, onOpen }: {
         Busca en lo que se leyó de tus revisiones y en las pistas, explicaciones, soluciones y chats. No busca en la tinta que no has revisado. Los
         acentos dan igual.
       </p>
+      {imported.length > 0 && state.kind !== "idle" && (
+        <>
+          <h2>En las hojas que importaste</h2>
+          <ul className="hits">
+            {imported.map(({ page, title, snippet }) => (
+              <li key={page.id}>
+                <button type="button" className="hit" onClick={() => onOpen(page.notebook_id, page.id)}>
+                  <strong>{title}</strong>
+                  <span className="muted">{snippet}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
       {state.kind === "error" && <p className="bad" role="alert">{state.message}</p>}
-      {state.kind === "results" && !state.hits.length && <p>No encontré nada con «{state.query}».</p>}
+      {state.kind === "results" && !state.hits.length && !imported.length && <p>No encontré nada con «{state.query}».</p>}
       {state.kind === "results" && state.hits.length > 0 && (
         <ul className="hits">
           {state.hits.map((hit) => (

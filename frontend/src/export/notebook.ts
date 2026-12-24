@@ -2,8 +2,9 @@
 // Both work offline: everything comes from IndexedDB and the PDF library is part
 // of the precached app.
 import Dexie from "dexie";
-import { db, loadPages, loadStrokes, type Notebook, type Page, type Subject } from "../db";
+import { db, loadPages, loadStrokes, type Asset, type Cell, type Notebook, type Page, type Subject } from "../db";
 import { BACKGROUND_COLOR, BACKGROUND_LINE_WIDTH, backgroundLines, PAGE_H, PAGE_W } from "../canvas/view";
+import { baseOf } from "../backup/merge";
 import { STROKE_FORMAT_VERSION, type Point, type Stroke } from "../strokes/format";
 import { outlinePoints, quadSegments } from "../strokes/outline";
 
@@ -12,6 +13,8 @@ export const EXPORT_FORMAT_VERSION = 1;
 export interface ExportedPage {
   page: Page;
   strokes: Stroke[];
+  /** Python cells on the page. Left out when there are none. */
+  cells?: Cell[];
 }
 
 export interface NotebookExport {
@@ -21,21 +24,79 @@ export interface NotebookExport {
   subject: Pick<Subject, "name" | "slug" | "template" | "tags"> | null;
   notebook: Notebook;
   pages: ExportedPage[];
+  /** Revision on the server this copy is. Only in what the server returns. */
+  rev?: number;
+  /** Pictures of imported pages, as data URLs. Only in a file saved by hand: the server keeps them apart. */
+  assets?: Record<string, string>;
 }
 
-export async function collectNotebook(notebookId: string): Promise<NotebookExport> {
-  const notebook = await db.notebooks.get(notebookId);
-  if (!notebook) throw new Error("notebook not found");
-  const subject = await db.subjects.get(notebook.subject_id);
-  const pages = await loadPages(notebookId);
+/** The notebook as it is right now, all read at one moment: never half of one state and half of the next. */
+export function collectNotebook(notebookId: string): Promise<NotebookExport> {
+  return db.transaction("r", [db.notebooks, db.subjects, db.pages, db.strokes, db.cells], async () => {
+    const notebook = await db.notebooks.get(notebookId);
+    if (!notebook) throw new Error("notebook not found");
+    const subject = await db.subjects.get(notebook.subject_id);
+    const pages = await loadPages(notebookId);
+    const cells = await db.cells.where("notebook_id").equals(notebookId).toArray();
+    return {
+      format: "paso-notebook",
+      format_version: EXPORT_FORMAT_VERSION,
+      exported_at: new Date().toISOString(),
+      subject: subject ? { name: subject.name, slug: subject.slug, template: subject.template, tags: subject.tags } : null,
+      notebook,
+      pages: await Promise.all(pages.map(async (page) => {
+        const here = cells.filter((c) => c.page_id === page.id).sort((a, b) => a.id.localeCompare(b.id));
+        return { page, strokes: await loadStrokes(page.id), ...(here.length ? { cells: here } : {}) };
+      })),
+    } satisfies NotebookExport;
+  });
+}
+
+/** The same with the pictures of its imported pages inside, so the file stands on its own. */
+export async function backupFile(notebookId: string): Promise<NotebookExport> {
+  const data = await collectNotebook(notebookId);
+  const assets: Record<string, string> = {};
+  for (const { page } of data.pages) {
+    const asset = page.asset_id ? await db.assets.get(page.asset_id) : undefined;
+    if (asset) assets[asset.id] = toDataUrl(asset);
+  }
+  return Object.keys(assets).length ? { ...data, assets } : data;
+}
+
+export function toDataUrl(asset: Pick<Asset, "type" | "data">): string {
+  const bytes = new Uint8Array(asset.data);
+  let text = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) text += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return `data:${asset.type};base64,${btoa(text)}`;
+}
+
+function fromDataUrl(url: unknown): Pick<Asset, "type" | "data"> | null {
+  const found = typeof url === "string" ? /^data:(image\/(?:jpeg|png));base64,([A-Za-z0-9+/=]+)$/.exec(url) : null;
+  if (!found) return null;
+  return { type: found[1], data: Uint8Array.from(atob(found[2]), (c) => c.charCodeAt(0)).buffer };
+}
+
+/** What a page of a file says beyond its background, if it is sound. */
+function extrasOf(raw: Page): Partial<Page> {
   return {
-    format: "paso-notebook",
-    format_version: EXPORT_FORMAT_VERSION,
-    exported_at: new Date().toISOString(),
-    subject: subject ? { name: subject.name, slug: subject.slug, template: subject.template, tags: subject.tags } : null,
-    notebook,
-    pages: await Promise.all(pages.map(async (page) => ({ page, strokes: await loadStrokes(page.id) }))),
+    ...(typeof raw.asset_id === "string" && raw.asset_id ? { asset_id: raw.asset_id } : {}),
+    ...(typeof raw.text === "string" && raw.text ? { text: raw.text } : {}),
   };
+}
+
+/** The cells of a page of a file. One that cannot be read is left out: it is not ink. */
+export function readCells(raw: unknown, notebookId: string, pageId: string, keepId = false): Cell[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.flatMap((c: Partial<Cell> | null) => {
+    if (!c || typeof c.code !== "string" || ![c.x, c.y, c.w].every(isNumber)) return [];
+    const images = Array.isArray(c.output?.images) ? c.output.images.filter((i) => typeof i === "string" && i.startsWith("data:image/png;base64,")) : [];
+    return [{
+      id: keepId && typeof c.id === "string" && c.id ? c.id : crypto.randomUUID(),
+      notebook_id: notebookId, page_id: pageId, x: c.x!, y: c.y!, w: c.w!, code: c.code,
+      output: c.output && typeof c.output.text === "string" ? { ok: !!c.output.ok, text: c.output.text, images } : null,
+      updated_at: isNumber(c.updated_at) ? c.updated_at : 0,
+    }];
+  });
 }
 
 /** Why a file could not be imported. The message is shown to the user, in Spanish. */
@@ -88,6 +149,8 @@ export async function importNotebook(data: unknown, subjectId: string): Promise<
   const notebookId = crypto.randomUUID();
   const pages: Page[] = [];
   const strokes: Stroke[] = [];
+  const cells: Cell[] = [];
+  const assets: Asset[] = [];
   file.pages.forEach((entry, index) => {
     const where = `Página ${index + 1}`;
     const background = entry?.page?.background;
@@ -95,25 +158,72 @@ export async function importNotebook(data: unknown, subjectId: string): Promise<
       throw new ImportError(`${where}: no se puede leer.`);
     }
     // The order of the file is the order of the notebook, whatever positions it carried.
-    const page: Page = { id: crypto.randomUUID(), notebook_id: notebookId, position: index, background };
+    const { asset_id, ...extras } = extrasOf(entry.page);
+    const page: Page = { id: crypto.randomUUID(), notebook_id: notebookId, position: index, background, ...extras };
+    const picture = asset_id ? fromDataUrl(file.assets?.[asset_id]) : null;
+    if (picture) {
+      page.asset_id = crypto.randomUUID();
+      assets.push({ id: page.asset_id, ...picture });
+    }
     pages.push(page);
+    cells.push(...readCells(entry.cells, notebookId, page.id));
     for (const raw of entry.strokes) strokes.push(readStroke(raw, page.id, where));
   });
   if (!pages.length) pages.push({ id: crypto.randomUUID(), notebook_id: notebookId, position: 0, background: "grid" });
 
   const wanted = typeof file.notebook?.title === "string" && file.notebook.title.trim() ? file.notebook.title.trim() : "Cuaderno importado";
-  await db.transaction("rw", db.subjects, db.notebooks, db.pages, db.strokes, async () => {
+  await addNotebook(subjectId, { id: notebookId, title: wanted }, { pages, strokes, cells, assets });
+  return notebookId;
+}
+
+/** File a new notebook under a subject, with a title none of its neighbours has. All of it lands or none. */
+export function addNotebook(
+  subjectId: string,
+  notebook: { id: string; title: string },
+  content: { pages: Page[]; strokes?: Stroke[]; cells?: Cell[]; assets?: Asset[] },
+) {
+  return db.transaction("rw", [db.subjects, db.notebooks, db.pages, db.strokes, db.cells, db.assets], async () => {
     if (!(await db.subjects.get(subjectId))) throw new ImportError("La materia donde ibas a importar ya no existe.");
     const siblings = await db.notebooks.where("[subject_id+position]").between([subjectId, Dexie.minKey], [subjectId, Dexie.maxKey]).toArray();
     const taken = new Set(siblings.map((n) => n.title));
-    let title = wanted;
-    for (let n = 2; taken.has(title); n++) title = `${wanted} (importado${n > 2 ? ` ${n - 1}` : ""})`;
+    let title = notebook.title;
+    for (let n = 2; taken.has(title); n++) title = `${notebook.title} (importado${n > 2 ? ` ${n - 1}` : ""})`;
     const position = siblings.length ? siblings[siblings.length - 1].position + 1 : 0;
-    await db.notebooks.add({ id: notebookId, subject_id: subjectId, title, position });
-    await db.pages.bulkAdd(pages);
-    await db.strokes.bulkAdd(strokes);
+    await db.notebooks.add({ id: notebook.id, subject_id: subjectId, title, position });
+    await db.pages.bulkAdd(content.pages);
+    await db.strokes.bulkAdd(content.strokes ?? []);
+    await db.cells.bulkAdd(content.cells ?? []);
+    await db.assets.bulkAdd(content.assets ?? []);
   });
-  return notebookId;
+}
+
+/** A copy the server returned, checked whole: every id it carries is kept. Throws in Spanish if it is not sound. */
+export function readCopy(data: unknown, notebookId: string): { title: string; rev: number; pages: ExportedPage[] } {
+  const file = data as Partial<NotebookExport> | null;
+  if (!file || typeof file !== "object" || file.format !== "paso-notebook" || !Array.isArray(file.pages)) {
+    throw new ImportError("Lo que devolvió el servidor no es un respaldo de cuaderno de Write.");
+  }
+  if (file.format_version !== EXPORT_FORMAT_VERSION) {
+    throw new ImportError(`El respaldo es de un formato (versión ${String(file.format_version)}) que esta versión de la app no conoce.`);
+  }
+  if (file.notebook?.id !== notebookId) throw new ImportError("El respaldo del servidor es de otro cuaderno.");
+  const pages = file.pages.map((entry, index): ExportedPage => {
+    const where = `Página ${index + 1}`;
+    const id = entry?.page?.id, background = entry?.page?.background;
+    if (!entry || typeof id !== "string" || !id || !Array.isArray(entry.strokes) || !BACKGROUNDS.includes(background)) {
+      throw new ImportError(`${where}: no se puede leer.`);
+    }
+    const cells = readCells(entry.cells, notebookId, id, true);
+    return {
+      page: { id, notebook_id: notebookId, position: isNumber(entry.page.position) ? entry.page.position : index, background, ...extrasOf(entry.page) },
+      strokes: entry.strokes.map((raw) => readStroke(raw, id, where, true)),
+      ...(cells.length ? { cells } : {}),
+    };
+  });
+  // The order of the file is the order of the notebook, whatever positions it carried.
+  if (pages.some((p, i) => i > 0 && p.page.position <= pages[i - 1].page.position)) pages.forEach((p, i) => (p.page.position = i));
+  if (!pages.length) pages.push({ page: { id: crypto.randomUUID(), notebook_id: notebookId, position: 0, background: "grid" }, strokes: [] });
+  return { title: typeof file.notebook.title === "string" ? file.notebook.title : "", rev: isNumber(file.rev) ? file.rev : 0, pages };
 }
 
 /**
@@ -123,35 +233,21 @@ export async function importNotebook(data: unknown, subjectId: string): Promise<
  * are replaced. Checked whole before the first write; one transaction.
  */
 export async function restoreNotebook(data: unknown, notebookId: string): Promise<void> {
-  const file = data as Partial<NotebookExport> | null;
-  if (!file || typeof file !== "object" || file.format !== "paso-notebook" || !Array.isArray(file.pages)) {
-    throw new ImportError("Lo que devolvió el servidor no es un respaldo de cuaderno de Write.");
-  }
-  if (file.format_version !== EXPORT_FORMAT_VERSION) {
-    throw new ImportError(`El respaldo es de un formato (versión ${String(file.format_version)}) que esta versión de la app no conoce.`);
-  }
-  if (file.notebook?.id !== notebookId) throw new ImportError("El respaldo del servidor es de otro cuaderno.");
-  const pages: Page[] = [];
-  const strokes: Stroke[] = [];
-  file.pages.forEach((entry, index) => {
-    const where = `Página ${index + 1}`;
-    const id = entry?.page?.id, background = entry?.page?.background;
-    if (!entry || typeof id !== "string" || !id || !Array.isArray(entry.strokes) || !BACKGROUNDS.includes(background)) {
-      throw new ImportError(`${where}: no se puede leer.`);
-    }
-    pages.push({ id, notebook_id: notebookId, position: index, background });
-    for (const raw of entry.strokes) strokes.push(readStroke(raw, id, where, true));
-  });
-  if (!pages.length) pages.push({ id: crypto.randomUUID(), notebook_id: notebookId, position: 0, background: "grid" });
-  await db.transaction("rw", db.notebooks, db.pages, db.strokes, async () => {
-    if (!(await db.notebooks.get(notebookId))) throw new ImportError("Ese cuaderno ya no está en la biblioteca.");
+  const copy = readCopy(data, notebookId);
+  await db.transaction("rw", [db.notebooks, db.pages, db.strokes, db.cells, db.bases], async () => {
+    const notebook = await db.notebooks.get(notebookId);
+    if (!notebook) throw new ImportError("Ese cuaderno ya no está en la biblioteca.");
     for (const page of await loadPages(notebookId)) {
       await db.strokes.where("[page_id+created_at]").between([page.id, Dexie.minKey], [page.id, Dexie.maxKey]).delete();
       await db.pages.delete(page.id);
     }
-    await db.pages.bulkAdd(pages);
-    await db.strokes.bulkPut(strokes);
+    await db.cells.where("notebook_id").equals(notebookId).delete();
+    await db.pages.bulkAdd(copy.pages.map((p) => p.page));
+    await db.strokes.bulkPut(copy.pages.flatMap((p) => p.strokes));
+    await db.cells.bulkPut(copy.pages.flatMap((p) => p.cells ?? []));
     await db.notebooks.update(notebookId, { evicted: false });
+    // From here on both sides agree; the name is this device's until the server's changes.
+    await db.bases.put(baseOf(notebookId, copy.rev, { ...copy, title: notebook.title }));
   });
 }
 
@@ -174,11 +270,20 @@ export async function importNotebookFile(file: Blob, subjectId: string): Promise
 export async function toPdf(pages: ExportedPage[], compress = true): Promise<Blob> {
   const { jsPDF, GState } = await import("jspdf"); // loaded on first export only
   const doc = new jsPDF({ unit: "pt", format: [PAGE_W, PAGE_H], compress });
-  pages.forEach(({ page, strokes }, index) => {
+  const { assetOf, cellItems } = await import("./scene");
+  const pictures = await Promise.all(pages.map((p) => assetOf(p.page.asset_id)));
+  pages.forEach(({ page, strokes, cells = [] }, index) => {
     if (index) doc.addPage([PAGE_W, PAGE_H]);
+    const picture = pictures[index];
+    if (picture) doc.addImage(new Uint8Array(picture.data), picture.type === "image/png" ? "PNG" : "JPEG", 0, 0, PAGE_W, PAGE_H, picture.id, "FAST");
     doc.setDrawColor(BACKGROUND_COLOR);
     doc.setLineWidth(BACKGROUND_LINE_WIDTH);
     for (const [x1, y1, x2, y2] of backgroundLines(page.background)) doc.line(x1, y1, x2, y2);
+    for (const item of cells.flatMap(cellItems)) {
+      if (item.kind === "rect") doc.setFillColor(item.fill).rect(item.x, item.y, item.w, item.h, "F");
+      else if (item.kind === "image") doc.addImage(item.href, "PNG", item.x, item.y, item.w, item.h, undefined, "FAST");
+      else doc.setFont("courier", "normal").setFontSize(item.size).setTextColor(item.fill).text(item.text, item.x, item.y);
+    }
 
     for (const stroke of strokes) {
       const highlighter = stroke.tool === "highlighter";
@@ -203,24 +308,29 @@ export async function toPdf(pages: ExportedPage[], compress = true): Promise<Blo
   return doc.output("blob");
 }
 
-/** Hand a file to the iOS share sheet (Files, Nextcloud...), or download it where sharing is unavailable. */
-export async function shareFile(blob: Blob, filename: string) {
-  const file = new File([blob], filename, { type: blob.type });
-  if (navigator.canShare?.({ files: [file] })) {
+/** Hand files to the iOS share sheet (Files, Nextcloud...), or download them where sharing is unavailable. */
+export async function shareFiles(named: [Blob, string][]) {
+  const files = named.map(([blob, name]) => new File([blob], name, { type: blob.type }));
+  if (navigator.canShare?.({ files })) {
     try {
-      await navigator.share({ files: [file], title: filename });
+      await navigator.share({ files, title: files.length === 1 ? files[0].name : undefined });
       return;
     } catch (error) {
       if ((error as DOMException).name === "AbortError") return; // the user closed the sheet
-      // Anything else (e.g. the tap "expired" while the PDF was built): fall through to a download.
+      // Anything else (e.g. the tap "expired" while the file was built): fall through to a download.
     }
   }
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = filename;
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  for (const [i, file] of files.entries()) {
+    if (i) await new Promise((next) => setTimeout(next, 250)); // browsers drop downloads that start at once
+    const url = URL.createObjectURL(file);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = file.name;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  }
 }
+
+export const shareFile = (blob: Blob, filename: string) => shareFiles([[blob, filename]]);
 
 export const safeName = (name: string) => name.replace(/[\/:*?"<>|]+/g, "-").trim() || "cuaderno";

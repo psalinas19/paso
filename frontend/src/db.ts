@@ -33,6 +33,46 @@ export interface Page {
   notebook_id: string;
   position: number;
   background: "grid" | "ruled" | "blank";
+  /** The picture the page is written on: a page of an imported PDF. See `Asset`. */
+  asset_id?: string;
+  /** The text that page had, to find it, place it on the map and make exams from it. */
+  text?: string;
+}
+
+/** A picture pages are written on. Never changes, so it is uploaded once, apart from the notebook. */
+export interface Asset {
+  id: string;
+  type: string;
+  /** Bytes, not a Blob: a Blob does not survive every storage engine. */
+  data: ArrayBuffer;
+  /** The server has it. */
+  uploaded?: boolean;
+}
+
+/** Python on the page: its code, where it sits, and what it last answered. */
+export interface Cell {
+  id: string;
+  notebook_id: string;
+  page_id: string;
+  /** Top left corner and width, in page units. */
+  x: number;
+  y: number;
+  w: number;
+  code: string;
+  output?: { ok: boolean; text: string; /** Figures, as PNG data URLs. */ images: string[] } | null;
+  /** When it last changed: which of two versions is newer. */
+  updated_at: number;
+}
+
+/** What the server held when this device last agreed with it: what a merge starts from. */
+export interface SyncBase {
+  notebook_id: string;
+  rev: number;
+  title: string;
+  /** A fingerprint of each page, stroke and cell, by id. */
+  pages: Record<string, string>;
+  strokes: Record<string, string>;
+  cells: Record<string, string>;
 }
 
 /** A review as shown in the panel, kept on the iPad so it can be read offline (SPEC 6.9). */
@@ -126,6 +166,9 @@ export const db = new Dexie("paso") as Dexie & {
   errors: EntityTable<BankError, "id">;
   practice: EntityTable<PracticeRound, "id">;
   plots: EntityTable<SavedPlot, "id">;
+  assets: EntityTable<Asset, "id">;
+  cells: EntityTable<Cell, "id">;
+  bases: EntityTable<SyncBase, "notebook_id">;
 };
 
 // Schema changes go in a new .version(n) with an upgrade function; never edit this one.
@@ -161,6 +204,13 @@ db.version(5).stores({
 // v6 (phase 4): graphs of handwritten equations.
 db.version(6).stores({
   plots: "id, notebook_id, created_at",
+});
+
+// v7: pages of imported PDFs, Python cells, and what the server last agreed on.
+db.version(7).stores({
+  assets: "id",
+  cells: "id, notebook_id, page_id",
+  bases: "notebook_id",
 });
 
 /** Strokes of a page in drawing order. */

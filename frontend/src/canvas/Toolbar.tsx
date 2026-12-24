@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useId, type ReactNode } from "react";
 
 export const PEN_COLORS = [
   { name: "Negro", value: "#111111" },
@@ -56,6 +56,7 @@ function Button(props: { label: string; pressed?: boolean; disabled?: boolean; o
 }
 
 export function Toolbar(p: Props) {
+  const menu = useId(); // two notebooks can be on screen at once
   return (
     <div className="toolbar" role="toolbar" aria-label="Herramientas">
       <Button label="Biblioteca: materias y cuadernos" onClick={p.onLibrary}>
@@ -146,18 +147,18 @@ export function Toolbar(p: Props) {
         </>
       )}
       {/* Native popover: opens and closes with no state of ours, and closes on a tap outside. */}
-      <button type="button" className="tool" aria-label="Más: exportar y páginas" title="Más: exportar y páginas" popoverTarget="notebook-menu">
+      <button type="button" className="tool" aria-label="Más: exportar y páginas" title="Más: exportar y páginas" popoverTarget={menu}>
         <Icon>
           <circle cx="5" cy="12" r="1.2" />
           <circle cx="12" cy="12" r="1.2" />
           <circle cx="19" cy="12" r="1.2" />
         </Icon>
       </button>
-      <div id="notebook-menu" popover="auto" className="menu">
+      <div id={menu} popover="auto" className="menu">
         {/* Keyed by position: some labels change when tapped (on/off settings), and a
             button that is replaced mid-tap never gets to close the menu. */}
         {p.menu.map((item, index) => (
-          <button key={index} type="button" className={item.danger ? "danger" : undefined} popoverTarget="notebook-menu" popoverTargetAction="hide" onClick={item.run}>
+          <button key={index} type="button" className={item.danger ? "danger" : undefined} popoverTarget={menu} popoverTargetAction="hide" onClick={item.run}>
             {item.label}
           </button>
         ))}

@@ -229,6 +229,16 @@ export function saveConfig(config: BackendConfig) {
 /** Below 0.7 the reading is doubtful and the panel says so (SPEC 6.2). */
 export const LOW_CONFIDENCE = 0.7;
 
+/** The backend answered with an error. `status` tells a conflict (409) from the rest. */
+export class ApiError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message);
+  }
+}
+
+/** Nobody answered: the request can be sent again as it is. */
+export const isUnreachable = (message: string) => /^(No se pudo conectar|Sin conexión|El backend tardó)/.test(message);
+
 /** Why no answer came. The first words matter: a review that could not be sent is kept in the queue (CanvasView). */
 function unreachable(error: unknown): Error {
   if ((error as DOMException)?.name === "TimeoutError") return new Error("El backend tardó demasiado en responder.");
@@ -254,7 +264,7 @@ async function call<T>(config: BackendConfig, path: string, init: RequestInit = 
       ...init,
       headers,
       // A careful solution can take minutes; give up rather than spin forever.
-      signal: AbortSignal.timeout(init.method === "POST" ? 300_000 : 60_000),
+      signal: AbortSignal.timeout(init.method === "POST" ? 660_000 : init.method === "PUT" ? 300_000 : 60_000),
     });
   } catch (error) {
     throw unreachable(error);
@@ -274,9 +284,9 @@ async function call<T>(config: BackendConfig, path: string, init: RequestInit = 
     const detail = (body as { detail?: unknown } | null | undefined)?.detail;
     // A route the server has never heard of: it is running a version older than this app.
     if (status === 404 && detail === "Not Found") {
-      throw new Error("El backend es de una versión anterior y no conoce esta función. Actualízalo (git pull) y vuelve a arrancarlo.");
+      throw new ApiError("El backend es de una versión anterior y no conoce esta función. Actualízalo con fly deploy.", status);
     }
-    throw new Error(typeof detail === "string" ? detail : `El backend respondió con un error (${status}).`);
+    throw new ApiError(typeof detail === "string" ? detail : `El backend respondió con un error (${status}).`, status);
   }
   return body as T;
 }
@@ -287,7 +297,8 @@ export function postCheck(config: BackendConfig, image: Blob, subject: string, s
   const body = new FormData();
   body.append("image", image, "selection.png");
   body.append("subject", subject);
-  body.append("strokes", JSON.stringify(strokes));
+  // As a file: a form field stops at 1 MB, and a full page of ink goes over that.
+  body.append("strokes_file", new Blob([JSON.stringify(strokes)], { type: "application/json" }), "strokes.json");
   // Sent again with the same id after a lost connection, the backend returns the review it already made.
   if (requestId) body.append("request_id", requestId);
   // The page is an attempt at a practice exercise: the backend keeps score.
@@ -344,8 +355,20 @@ export function patchError(
 
 export const deleteError = (config: BackendConfig, id: number) => call<{ ok: boolean }>(config, `/api/errors/${id}`, { method: "DELETE" });
 
+export interface PracticeRequest {
+  subject_name: string;
+  count: number;
+  exam: boolean;
+  /** Sent again with the same id after a lost connection, the same round comes back and is not paid twice. */
+  request_id?: string;
+  /** An exam from the notes instead of the bank: reviews made on them, the text of imported pages, and who reads them. */
+  check_ids?: string[];
+  notes?: string[];
+  subject?: string;
+}
+
 /** Ask for a round of practice built on the pending mistakes of a subject. Costs like a review. */
-export function postPractice(config: BackendConfig, request: { subject_name: string; count: number; exam: boolean }): Promise<PracticeResponse> {
+export function postPractice(config: BackendConfig, request: PracticeRequest): Promise<PracticeResponse> {
   // A JSON body carries no speed of its own, and this call does reach the model.
   const effort = SPEEDS.find((s) => s.id === config.speed)?.effort ?? "high";
   return call<PracticeResponse>(config, "/api/review/generate", json("POST", { ...request, effort }));
@@ -362,13 +385,38 @@ export interface NotebookCard {
   pages: number;
   strokes: number;
   size_bytes: number;
+  /** Goes up with every upload. Absent on a backend from before several devices. */
+  rev?: number;
   updated_at: string;
 }
 
-/** Upload a notebook as the `.paso.json` the app exports. It replaces the server's copy. */
-export function putNotebook(config: BackendConfig, id: string, semester: string, exported: unknown): Promise<NotebookCard> {
-  return call<NotebookCard>(config, `/api/notebooks/${encodeURIComponent(id)}?semester=${encodeURIComponent(semester)}`, json("PUT", exported));
+/**
+ * Upload a notebook as the `.paso.json` the app exports. It replaces the
+ * server's copy, unless that one is no longer revision `base`: then it is
+ * refused with a 409, because another device has written since.
+ */
+export function putNotebook(config: BackendConfig, id: string, semester: string, exported: unknown, base: number): Promise<NotebookCard> {
+  return call<NotebookCard>(config, `/api/notebooks/${encodeURIComponent(id)}?semester=${encodeURIComponent(semester)}&base=${base}`, json("PUT", exported));
 }
+
+/** The picture a page is written on. */
+export function putAsset(config: BackendConfig, id: string, data: ArrayBuffer, type: string): Promise<{ ok: boolean }> {
+  const body = new FormData();
+  body.append("image", new Blob([data], { type }), "page");
+  return call(config, `/api/assets/${encodeURIComponent(id)}`, { method: "POST", body });
+}
+
+export async function getAsset(config: BackendConfig, id: string): Promise<{ data: ArrayBuffer; type: string }> {
+  const response = await fetch(`${config.url}/api/assets/${encodeURIComponent(id)}`, {
+    headers: { Authorization: `Bearer ${config.token}` }, signal: AbortSignal.timeout(60_000),
+  });
+  if (!response.ok) throw new ApiError("El servidor no tiene la imagen de una página.", response.status);
+  return { data: await response.arrayBuffer(), type: response.headers.get("Content-Type") ?? "image/jpeg" };
+}
+
+/** The conversation about a review as the server keeps it: an answer cut off on the way is there. */
+export const getChat = (config: BackendConfig, id: string) =>
+  call<{ messages: ChatMessage[] }>(config, `/api/checks/${encodeURIComponent(id)}/chat`).then((r) => r.messages);
 
 export const listNotebooks = (config: BackendConfig) => call<{ notebooks: NotebookCard[] }>(config, "/api/notebooks").then((r) => r.notebooks);
 

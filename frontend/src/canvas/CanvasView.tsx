@@ -5,9 +5,13 @@ import { PlotCard } from "../plot/PlotCard";
 import { PlotsPanel } from "../plot/PlotsPanel";
 import { ExportDialog } from "../export/ExportDialog";
 import { useLiveQuery } from "dexie-react-hooks";
-import { loadConfig, postCheck, postPlot, postCorrection, postExplain, postHint, postSolve, streamChat, type CheckResponse } from "../review/api";
+import { getChat, isUnreachable, loadConfig, postCheck, postPlot, postCorrection, postExplain, postHint, postSolve, streamChat, type ChatMessage, type CheckResponse } from "../review/api";
 import { enqueue, sendQueued, toReview } from "../review/queue";
-import { markPending, uploadPending } from "../backup/sync";
+import { recoverReviews } from "../backup/archive";
+import { markPending } from "../backup/sync";
+import { ImportError } from "../export/notebook";
+import { insertFiles } from "../import/document";
+import { addCell, CellLayer, type CellLayerHandle } from "../python/CellLayer";
 import { changeInBank, followReview, refreshBank, removeFromBank, saveToBank } from "../errors/bank";
 import { ExerciseBar } from "../practice/ExerciseBar";
 import { exerciseOnPage, followExercise } from "../practice/rounds";
@@ -22,15 +26,33 @@ import { PagesPanel } from "./PagesPanel";
 import { loadPrefs, savePrefs } from "./prefs";
 import { PEN_COLORS, PEN_SIZES, Toolbar, type ToolKind } from "./Toolbar";
 
+/** The conversation once the backend has the answer to `message`, or null if it never gets there. */
+async function finishedChat(reviewId: string, message: string, before: number): Promise<ChatMessage[] | null> {
+  for (let tries = 0; tries < 5; tries++) {
+    await new Promise((next) => setTimeout(next, 4000));
+    const chat = await getChat(loadConfig(), reviewId).catch(() => null);
+    if (chat && chat.length > before && chat.at(-2)?.content === message.trim()) return chat;
+  }
+  return null;
+}
+
 /** A notebook: the toolbar (React) on top of the drawing surface (NotebookCanvas). */
-export function CanvasView({ notebookId, startPageId, openReviewId, onError, onLibrary }: {
+export function CanvasView({ notebookId, startPageId, openReviewId, split, onError, onLibrary, onPlace, onMap, onSplit }: {
   notebookId: string;
   /** Open on this page (a practice exercise, a search hit) instead of the first one. */
   startPageId?: string;
   /** Open with this saved review in the panel (a search hit). */
   openReviewId?: string;
+  /** Whether there are two pages side by side. */
+  split: boolean;
   onError: (message: string) => void;
   onLibrary: () => void;
+  /** The page in view changed. */
+  onPlace: (pageId: string) => void;
+  /** Open the map on this page. */
+  onMap: (pageId: string) => void;
+  /** Turn the second page on or off. */
+  onSplit: () => void;
 }) {
   const hostRef = useRef<HTMLDivElement>(null);
   const inkRef = useRef<HTMLCanvasElement>(null);
@@ -47,8 +69,11 @@ export function CanvasView({ notebookId, startPageId, openReviewId, onError, onL
   const [pagesOpen, setPagesOpen] = useState(false);
   const [where, setWhere] = useState({ current: 1, total: 1 });
   const [state, setState] = useState({ canUndo: false, canRedo: false, hasSelection: false });
-  // Bumped after pages are reordered or deleted, to rebuild the surface from the database.
-  const [revision, setRevision] = useState(0);
+  const layer = useRef<CellLayerHandle>(null);
+  const filePicker = useRef<HTMLInputElement>(null);
+  const [importing, setImporting] = useState("");
+  const placeRef = useRef(onPlace);
+  placeRef.current = onPlace;
   const [exporting, setExporting] = useState(false);
   const [settings, setSettings] = useState(false);
   const [panel, setPanel] = useState<ReviewState | null>(null);
@@ -69,23 +94,16 @@ export function CanvasView({ notebookId, startPageId, openReviewId, onError, onL
     const subject = notebook && (await db.subjects.get(notebook.subject_id));
     return !!(subject && (await db.semesters.get(subject.semester_id))?.archived);
   }, [notebookId]) ?? false;
+  // Python cells of this notebook, over the paper.
+  const cells = useLiveQuery(() => db.cells.where("notebook_id").equals(notebookId).toArray(), [notebookId]) ?? [];
   useEffect(() => {
-    // The server's copy follows in the background: every few minutes, when the
-    // app is put away, and on leaving the notebook. Free, and silent when it cannot.
-    const upload = () => void uploadPending(loadConfig());
-    const hidden = () => document.visibilityState === "hidden" && upload();
-    const timer = setInterval(upload, 3 * 60_000);
-    document.addEventListener("visibilitychange", hidden);
-    return () => {
-      clearInterval(timer);
-      document.removeEventListener("visibilitychange", hidden);
-      // After the last stroke has had time to reach the database.
-      setTimeout(upload, 2500);
-    };
+    // Reviews made on another device since: they are on the server, not in the notebook. Best effort.
+    const config = loadConfig();
+    if (config.url && config.token && navigator.onLine) void recoverReviews(config, notebookId).catch(() => {});
   }, [notebookId]);
   // Practice: the exercise that lives on the page in view, if this notebook holds a round.
   const rounds = useLiveQuery(() => db.practice.where("notebook_id").equals(notebookId).toArray(), [notebookId]);
-  const pageIds = useLiveQuery(() => loadPages(notebookId).then((pages) => pages.map((p) => p.id)), [notebookId, revision, where.total]);
+  const pageIds = useLiveQuery(() => loadPages(notebookId).then((pages) => pages.map((p) => p.id)), [notebookId]);
   const practising = rounds?.length ? exerciseOnPage(rounds, pageIds?.[where.current - 1]) : undefined;
   // The graph open over the page, the list of saved ones, and a reading in progress.
   const [graph, setGraph] = useState<SavedPlot | null>(null);
@@ -131,13 +149,18 @@ export function CanvasView({ notebookId, startPageId, openReviewId, onError, onL
         if (next.canUndo || next.canRedo) markPending(notebookId);
       },
       onEraseEnd: () => setActive(writingTool.current),
-      onPage: (current, total) => setWhere({ current, total }),
+      onPage: (current, total) => {
+        setWhere({ current, total });
+        const pageId = c.currentPageId();
+        if (pageId) placeRef.current(pageId);
+      },
       onMark: (mark, x, y) => {
         setPinned(false);
         setCard({ mark, x, y });
       },
       // The card stays beside its mark while the page moves (SPEC 6.4). Nothing to do, and no render, without one.
-      onView: () => {
+      onView: (view) => {
+        layer.current?.place(view);
         const at = cardRef.current && c.markPosition(cardRef.current.mark);
         if (at) setCard((now) => now && { ...now, ...at });
       },
@@ -150,13 +173,13 @@ export function CanvasView({ notebookId, startPageId, openReviewId, onError, onL
     canvas.current = c;
     return () => c.destroy();
     // startPageId is left out on purpose: it only matters when the notebook opens.
-  }, [notebookId, onError, revision]);
+  }, [notebookId, onError]);
 
-  useEffect(() => canvas.current?.setTool(tool), [tool, notebookId, revision]);
-  useEffect(() => canvas.current?.setGestures(gestures), [gestures, notebookId, revision]);
-  useEffect(() => canvas.current?.setReadOnly(readOnly), [readOnly, notebookId, revision]);
-  useEffect(() => canvas.current?.setReviews(reviews ?? []), [reviews, notebookId, revision]);
-  useEffect(() => canvas.current?.setScribbleErase(scribble), [scribble, notebookId, revision]);
+  useEffect(() => canvas.current?.setTool(tool), [tool, notebookId]);
+  useEffect(() => canvas.current?.setGestures(gestures), [gestures, notebookId]);
+  useEffect(() => canvas.current?.setReadOnly(readOnly), [readOnly, notebookId]);
+  useEffect(() => canvas.current?.setReviews(reviews ?? []), [reviews, notebookId]);
+  useEffect(() => canvas.current?.setScribbleErase(scribble), [scribble, notebookId]);
   useEffect(() => savePrefs({ active, pen, size, gestures, scribble }, writingTool.current), [active, pen, size, gestures, scribble]);
 
   // Native app only: the Apple Pencil double tap arms the one-shot eraser, and undoes that if repeated.
@@ -200,7 +223,8 @@ export function CanvasView({ notebookId, startPageId, openReviewId, onError, onL
     } catch (error) {
       const message = (error as Error).message;
       // The backend could not be reached at all: nothing was spent, so the request is worth keeping.
-      if (message.startsWith("No se pudo conectar") || message.startsWith("Sin conexión")) await park("No se pudo conectar con el backend.");
+      // Or it took too long and is probably done by now: sent again with its id, it is not paid twice.
+      if (isUnreachable(message)) await park(message.startsWith("El backend tardó") ? "El backend tardó demasiado en responder." : "No se pudo conectar con el backend.");
       else setPanel({ kind: "error", message });
     }
   };
@@ -245,7 +269,8 @@ export function CanvasView({ notebookId, startPageId, openReviewId, onError, onL
   const applyTo = async (review: Review, request: (review: Review) => Promise<CheckResponse>) => {
     const started = performance.now();
     const response = await request(review);
-    const next = mergeReview(review, response, (performance.now() - started) / 1000);
+    // Read again: a chat answer or another help may have been saved while this one was on its way.
+    const next = mergeReview((await db.reviews.get(review.id)) ?? review, response, (performance.now() - started) / 1000);
     await db.reviews.put(next);
     // A correction can take a saved "mistake" back out of the error bank.
     await followReview(next.id, response.errors);
@@ -266,7 +291,18 @@ export function CanvasView({ notebookId, startPageId, openReviewId, onError, onL
       if (panel?.kind !== "result") return;
       const asked = panel.review;
       const image = attach ? await canvas.current?.selectionSnapshot()?.image : undefined;
-      const reply = await streamChat(loadConfig(), asked.id, message, onText, image);
+      let reply;
+      try {
+        reply = await streamChat(loadConfig(), asked.id, message, onText, image);
+      } catch (error) {
+        // Cut off on the way, but the backend finishes and keeps it: look there before asking (and paying) again.
+        const kept = await finishedChat(asked.id, message, (asked.chat ?? []).length);
+        if (!kept) throw error;
+        const next: Review = { ...((await db.reviews.get(asked.id)) ?? asked), chat: kept };
+        await db.reviews.put(next);
+        setPanel((now) => (now?.kind === "result" && now.review.id === next.id ? { kind: "result", review: next } : now));
+        return;
+      }
       // Read again: the review may have gained a hint or a correction meanwhile.
       const current = (await db.reviews.get(asked.id)) ?? asked;
       const next: Review = {
@@ -292,15 +328,41 @@ export function CanvasView({ notebookId, startPageId, openReviewId, onError, onL
   const onPage = (action: (pageId: string) => Promise<unknown>, what: string) => () => {
     const pageId = canvas.current?.currentPageId();
     if (!pageId) return;
-    void action(pageId).then(() => {
-      markPending(notebookId);
-      setRevision((r) => r + 1);
-    }, failed(what));
+    // Every surface that shows this notebook, this one included, hears of it from the action itself.
+    void action(pageId).catch(failed(what));
+  };
+  /** Pages of a PDF, or pictures, after the page in view. */
+  const insert = (input: HTMLInputElement) => {
+    const files = [...(input.files ?? [])], after = canvas.current?.currentPageId();
+    input.value = "";
+    if (!files.length || !after) return;
+    setImporting("Importando…");
+    insertFiles(files, notebookId, after, (done, total) => setImporting(`Importando: ${done} de ${total}`))
+      .then((first) => loadPages(notebookId).then((pages) => canvas.current?.goToPage(pages.findIndex((p) => p.id === first))))
+      .catch((error) => onError(error instanceof ImportError ? error.message : "No se pudo importar el archivo."))
+      .finally(() => setImporting(""));
   };
   /** `changes` marks what alters the notebook or how it is written on: left out of an archived one. */
   const allMenu: { label: string; run: () => void; danger?: boolean; changes?: boolean }[] = [
     { label: "Revisar la página completa", run: () => void review(true) },
     { label: "Páginas…", run: () => setPagesOpen(true) },
+    { label: split ? "Volver a una sola hoja" : "Ver dos hojas a la vez", run: onSplit },
+    {
+      changes: true,
+      label: "Agregar celda de Python",
+      run: () => {
+        const at = canvas.current?.centre();
+        if (at) void addCell(notebookId, at).catch(failed("agregar la celda"));
+      },
+    },
+    { changes: true, label: "Agregar PDF o imágenes aquí…", run: () => filePicker.current?.click() },
+    {
+      label: "Hojas relacionadas",
+      run: () => {
+        const pageId = canvas.current?.currentPageId();
+        if (pageId) onMap(pageId);
+      },
+    },
     { label: "Exportar…", run: () => setExporting(true) },
     { label: "Revisiones guardadas", run: () => setPanel({ kind: "history" }) },
     { label: waiting ? `Revisiones en espera (${waiting})` : "Revisiones en espera", run: () => setPanel({ kind: "queue" }) },
@@ -337,6 +399,8 @@ export function CanvasView({ notebookId, startPageId, openReviewId, onError, onL
         <canvas ref={inkRef} className="ink" />
         <canvas ref={overlayRef} className="overlay" />
       </div>
+      {cells.length > 0 && pageIds && <CellLayer ref={layer} cells={cells} pageIds={pageIds} view={() => canvas.current?.at} readOnly={readOnly} />}
+      <input ref={filePicker} type="file" hidden multiple accept="application/pdf,.pdf,image/*" onChange={(e) => insert(e.currentTarget)} />
       <div className="page-indicator" aria-live="off">
         Página {where.current} de {where.total}
       </div>
@@ -366,6 +430,7 @@ export function CanvasView({ notebookId, startPageId, openReviewId, onError, onL
         menu={menu}
       />
       {readOnly && <div className="banner readonly" role="status">Semestre archivado: este cuaderno es de solo lectura.</div>}
+      {importing && <div className="banner" role="status">{importing}</div>}
       {plotting && <div className="banner" role="status">Leyendo la ecuación para graficarla…</div>}
       {graph && (
         <PlotCard
@@ -390,8 +455,6 @@ export function CanvasView({ notebookId, startPageId, openReviewId, onError, onL
       {practising && <ExerciseBar key={practising.exercise.id} {...practising} />}
       {pagesOpen && (
         <PagesPanel
-          // Remounted when pages change, so it never shows a stale list.
-          key={`${revision}-${where.total}`}
           notebookId={notebookId}
           current={where.current - 1}
           onGo={(index) => {
@@ -407,6 +470,7 @@ export function CanvasView({ notebookId, startPageId, openReviewId, onError, onL
           open={card}
           review={carded}
           pinned={pinned}
+          bounds={{ width: hostRef.current?.clientWidth ?? 0, height: hostRef.current?.clientHeight ?? 0 }}
           onPin={() => setPinned((p) => !p)}
           onHint={() => applyTo(carded, (r) => postHint(loadConfig(), r.id))}
           onOpenReview={() => {

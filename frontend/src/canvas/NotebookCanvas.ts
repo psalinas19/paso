@@ -3,6 +3,7 @@
 // Plain imperative code on purpose. Ink, pan and zoom change on every pointer
 // event; routing them through React state would re-render per event and add
 // latency. React only owns the toolbar and talks to this class through methods.
+import { announce, follow, type LiveChange } from "../backup/live";
 import { db, loadPages, loadStrokes, type Page, type Review } from "../db";
 import { MARK_RADIUS, markAnchor, markAt, marksFor, type Mark, type MarkTone } from "../review/marks";
 import { selectionFrame } from "../review/frame";
@@ -11,6 +12,7 @@ import { boxOf, fractionInside, hitsStroke, inBox, unionBox, type Box, type XY }
 import { outlinePoints, svgPath } from "../strokes/outline";
 import { adjustShape, recognizeShape, shapePoints, type Shape } from "../strokes/shapes";
 import { handlesOf, isScribble, scaleFactors, scribbleTargets, tapCommand, type Axes } from "./gestures";
+import { loadPicture, pictureOf } from "./pictures";
 import { BACKGROUND_COLOR, BACKGROUND_LINE_WIDTH, backgroundLines, clampView, fitWidth, PAGE_H, PAGE_W, toPage, viewAtPage, zoomAt, type View } from "./view";
 
 export type Tool =
@@ -28,13 +30,14 @@ export interface CanvasEvents {
   /** A review mark was tapped; `x`, `y` are where it is on screen. */
   onMark(mark: Mark, x: number, y: number): void;
   /** The page scrolled or zoomed under whatever is anchored to it. */
-  onView?(): void;
+  onView?(view: View): void;
   /** The pen started doing something on the paper (so a floating card can get out of the way). */
   onInk(): void;
 }
 
 const GAP = 16; // between pages, in page units
-const PITCH = PAGE_H + GAP;
+/** From the top of one page to the top of the next. */
+export const PITCH = PAGE_H + GAP;
 /** A touch this soon after the pen is a resting palm, not a gesture. */
 const PALM_MS = 400;
 /** Holding the pen still this long snaps the stroke to a shape. */
@@ -63,7 +66,11 @@ interface PageState {
   page: Page;
   drawn: Drawn[];
   loaded: boolean;
+  /** Strokes erased elsewhere while this page was being read: they must not come back with it. */
+  gone?: Set<string>;
 }
+
+
 
 /** Undo unit: these strokes were replaced by those. Add = [] -> [s]; erase = [s] -> []. */
 interface Op {
@@ -204,6 +211,11 @@ export class NotebookCanvas {
   private renderCost = 0; // ms the last full render took
   private overlayFrame = 0;
   private predicted: Point[] = [];
+  /** Changes made elsewhere that arrived while the pen was down. */
+  private waiting: LiveChange[] = [];
+  private unfollow: () => void;
+  private watcher: ResizeObserver;
+  private width = 0;
 
   constructor(
     private host: HTMLDivElement,
@@ -226,8 +238,12 @@ export class NotebookCanvas {
     for (const type of ["touchstart", "touchmove", "touchend", "touchcancel"] as const) {
       host.addEventListener(type, this.stylusTouch, { passive: false });
     }
-    window.addEventListener("resize", this.resize);
     this.sizeCanvases();
+    this.width = host.clientWidth;
+    // The surface can change size with the window as it is: two pages side by side.
+    this.watcher = new ResizeObserver(this.resize);
+    this.watcher.observe(host);
+    this.unfollow = follow(notebookId, (change, source) => source !== this && this.receive(change));
     loadPages(notebookId).then(
       (pages) => {
         if (this.disposed) return;
@@ -259,7 +275,8 @@ export class NotebookCanvas {
     for (const type of ["touchstart", "touchmove", "touchend", "touchcancel"] as const) {
       h.removeEventListener(type, this.stylusTouch);
     }
-    window.removeEventListener("resize", this.resize);
+    this.watcher.disconnect();
+    this.unfollow();
   }
 
   // --- commands from the toolbar -------------------------------------------
@@ -347,6 +364,67 @@ export class NotebookCanvas {
     p.page = { ...p.page, background: order[(order.indexOf(p.page.background) + 1) % 3] };
     db.pages.update(p.page.id, { background: p.page.background }).catch(() => this.events.onError("No se pudo guardar el fondo."));
     this.invalidate();
+    this.tellPages();
+  }
+
+  /** Where the page at the centre of the screen is, for something new to be put on it. */
+  centre(): { pageId: string; x: number; y: number } | null {
+    const [x, docY] = toPage(this.view, this.host.clientWidth / 2, this.host.clientHeight / 2);
+    const index = this.pageAt(docY), p = this.pages[index];
+    return p ? { pageId: p.page.id, x, y: Math.max(0, Math.min(PAGE_H, docY - index * PITCH)) } : null;
+  }
+
+  get at(): View {
+    return this.view;
+  }
+
+  // --- the same notebook, elsewhere ------------------------------------------
+
+  /** Tell whoever else shows this notebook what was just done here. */
+  private tell(change: LiveChange) {
+    announce(this.notebookId, change, this);
+  }
+
+  private tellPages() {
+    this.tell({ pages: this.pages.map((p) => p.page) });
+  }
+
+  /** Something changed the notebook: another device, or this same one in the other half of the screen. */
+  private receive(change: LiveChange) {
+    // Never under the pen: a page that shifts would bend the stroke being written.
+    if (this.current) return void this.waiting.push(change);
+    const gone = new Set(change.goneStrokes ?? []), incoming = change.strokes ?? [];
+    if (change.pages) {
+      const index = this.pageAt(toPage(this.view, 0, 0)[1]);
+      const here = this.pages[index]?.page.id;
+      const old = new Map(this.pages.map((p) => [p.page.id, p]));
+      this.pages = change.pages.map((page) => ({ ...(old.get(page.id) ?? { drawn: [], loaded: false }), page }));
+      // Undoing must not write on a page that is no longer there.
+      const there = new Set(this.pages.map((p) => p.page.id));
+      const possible = (op: Op) => [...op.before, ...op.after].every((s) => there.has(s.page_id));
+      this.undoStack = this.undoStack.filter(possible);
+      this.redoStack = this.redoStack.filter(possible);
+      // The page being looked at stays where it is, whatever came or went above it.
+      const now = this.pages.findIndex((p) => p.page.id === here);
+      if (now >= 0 && now !== index) this.view = { ...this.view, ty: this.view.ty + (index - now) * PITCH * this.view.s };
+    }
+    if (change.pages || this.selection?.items.some((d) => gone.has(d.stroke.id) || incoming.some((s) => s.id === d.stroke.id))) this.select(null);
+    this.put(gone, incoming);
+    this.applyView(this.view);
+    this.invalidate();
+  }
+
+  /** Take these strokes off the pages and put those on, in memory. */
+  private put(gone: Set<string>, incoming: Stroke[]) {
+    const replaced = new Set([...gone, ...incoming.map((s) => s.id)]);
+    for (const p of this.pages) {
+      if (p.gone) for (const id of gone) p.gone.add(id);
+      const mine = incoming.filter((s) => s.page_id === p.page.id);
+      if (!mine.length && !p.drawn.some((d) => replaced.has(d.stroke.id))) continue;
+      p.drawn = p.drawn.filter((d) => !replaced.has(d.stroke.id)).concat(mine.map(makeDrawn));
+      p.drawn.sort((a, b) => a.stroke.created_at - b.stroke.created_at); // keep drawing order
+      this.invalidate();
+    }
   }
 
   /**
@@ -382,11 +460,16 @@ export class NotebookCanvas {
     ctx.fillStyle = "#fff";
     ctx.fillRect(0, 0, frame.width, frame.height);
     ctx.setTransform(frame.scale, 0, 0, frame.scale, -frame.x * frame.scale, -frame.y * frame.scale);
-    for (const d of items) paint(ctx, d.path, d.stroke.color, d.stroke.tool);
-    const image = new Promise<Blob>((resolve, reject) =>
-      canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error("No se pudo crear la imagen."))), "image/png"),
-    );
-    return { image, strokes: items.map((d) => d.stroke), pageId: this.pages[page].page.id, box };
+    const { id: pageId, asset_id } = this.pages[page].page;
+    const image = (asset_id ? loadPicture(asset_id) : Promise.resolve(null)).then((picture) => {
+      // The printed page too: what was written on it answers what it says.
+      if (picture) ctx.drawImage(picture, 0, 0, PAGE_W, PAGE_H);
+      for (const d of items) paint(ctx, d.path, d.stroke.color, d.stroke.tool);
+      return new Promise<Blob>((resolve, reject) =>
+        canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error("No se pudo crear la imagen."))), "image/png"),
+      );
+    });
+    return { image, strokes: items.map((d) => d.stroke), pageId, box };
   }
 
   /** Id of the page at the centre of the screen: the one page commands act on. */
@@ -407,12 +490,14 @@ export class NotebookCanvas {
       id: crypto.randomUUID(),
       notebook_id: this.notebookId,
       position: last.page.position + 1,
-      background: last.page.background,
+      // After a printed page comes paper to write on.
+      background: last.page.asset_id ? "grid" : last.page.background,
     };
     db.pages.add(page).catch(() => this.events.onError("No se pudo guardar la página nueva."));
     this.pages.push({ page, drawn: [], loaded: true });
     this.invalidate();
     this.reportPage();
+    this.tellPages();
   }
 
   private reportPage() {
@@ -446,7 +531,7 @@ export class NotebookCanvas {
     if (this.renderCost <= 8) this.invalidate();
     else this.renderTimer = window.setTimeout(() => this.invalidate(), 90);
     this.drawOverlay();
-    this.events.onView?.();
+    this.events.onView?.(this.view);
   }
 
   /** Strokes are read from IndexedDB the first time a page comes on screen. */
@@ -457,12 +542,16 @@ export class NotebookCanvas {
       const p = this.pages[i];
       if (!p || p.loaded) continue;
       p.loaded = true;
+      p.gone = new Set();
       // shortcut: strokes of a visited page stay in memory; evict far pages if notebooks get huge.
       loadStrokes(p.page.id).then(
         (strokes) => {
           if (this.disposed) return;
-          p.drawn.unshift(...strokes.map(makeDrawn));
-          this.growIfLastHasInk();
+          // Written or erased while they were being read: that is newer.
+          const here = new Set(p.drawn.map((d) => d.stroke.id));
+          p.drawn.unshift(...strokes.filter((s) => !here.has(s.id) && !p.gone?.has(s.id)).map(makeDrawn));
+          p.gone = undefined;
+          if (!this.readOnly) this.growIfLastHasInk();
           this.invalidate();
         },
         () => this.events.onError("No se pudieron cargar los trazos de una página."),
@@ -519,6 +608,8 @@ export class NotebookCanvas {
       ctx.fillStyle = "#fff";
       ctx.fillRect(0, 0, PAGE_W, PAGE_H);
       drawBackground(ctx, p.page.background);
+      const picture = p.page.asset_id && pictureOf(p.page.asset_id, () => !this.disposed && this.invalidate());
+      if (picture) ctx.drawImage(picture, 0, 0, PAGE_W, PAGE_H);
       for (const d of p.drawn) {
         // Skip strokes outside the screen: zoomed in, most of the page is not drawn.
         if (d.box[2] < x0 || d.box[0] > x1 || d.box[3] < y0 - top || d.box[1] > y1 - top) continue;
@@ -674,18 +765,13 @@ export class NotebookCanvas {
   /** Replace `before` with `after` in memory, on screen and in IndexedDB. */
   private apply(op: Op) {
     const gone = new Set(op.before.map((s) => s.id));
-    for (const p of this.pages) {
-      const incoming = op.after.filter((s) => s.page_id === p.page.id);
-      if (!incoming.length && !p.drawn.some((d) => gone.has(d.stroke.id))) continue;
-      p.drawn = p.drawn.filter((d) => !gone.has(d.stroke.id)).concat(incoming.map(makeDrawn));
-      p.drawn.sort((a, b) => a.stroke.created_at - b.stroke.created_at); // keep drawing order
-      this.invalidate();
-    }
+    this.put(gone, op.after);
     const kept = new Set(op.after.map((s) => s.id));
     db.transaction("rw", db.strokes, async () => {
       await db.strokes.bulkDelete([...gone].filter((id) => !kept.has(id)));
       await db.strokes.bulkPut(op.after);
     }).catch(() => this.events.onError("No se pudo guardar el último cambio. Revisa el espacio libre del iPad."));
+    this.tell({ strokes: op.after, goneStrokes: [...gone].filter((id) => !kept.has(id)) });
   }
 
   private commit(op: Op) {
@@ -987,6 +1073,11 @@ export class NotebookCanvas {
 
   /** End the current stroke or gesture. `lift` is the pointerup that ended it, when there was one. */
   private finish(c: Current, lift: PointerEvent | null) {
+    this.conclude(c, lift);
+    for (const change of this.waiting.splice(0)) this.receive(change);
+  }
+
+  private conclude(c: Current, lift: PointerEvent | null) {
     clearTimeout(this.holdTimer);
     this.current = null;
     this.lastPen = performance.now();
@@ -1037,12 +1128,14 @@ export class NotebookCanvas {
         .add(stroke)
         .catch(() => this.events.onError("No se pudo guardar el último trazo. Revisa el espacio libre del iPad."));
       this.record({ before: [], after: [stroke] });
+      this.tell({ strokes: [stroke] });
     } else if (c.mode === "erase" && c.removed.length) {
       // Already removed from the screen as the eraser passed; persist and make it undoable.
       db.strokes
         .bulkDelete(c.removed.map((s) => s.id))
         .catch(() => this.events.onError("No se pudo guardar el borrado."));
       this.record({ before: c.removed, after: [] });
+      this.tell({ goneStrokes: c.removed.map((s) => s.id) });
       this.events.onEraseEnd();
     } else if (c.mode === "lasso") {
       const p = this.pages[c.page];
@@ -1118,7 +1211,14 @@ export class NotebookCanvas {
   private prevent = (e: Event) => e.preventDefault();
 
   private resize = () => {
+    const { clientWidth: width, clientHeight: height } = this.host;
+    if (!width || !height || (this.ink.width === Math.round(width * (window.devicePixelRatio || 1)) && this.overlay.height === Math.round(height * (window.devicePixelRatio || 1)))) return;
+    // A page that filled the old width fills the new one, on the same spot of the notebook.
+    const fitted = Math.abs(this.view.s / fitWidth(this.width, height).s - 1) < 0.02;
+    this.width = width;
     this.sizeCanvases();
-    this.applyView(this.view);
+    const s = fitted ? fitWidth(width, height).s : this.view.s;
+    this.applyView({ s, tx: this.view.tx, ty: (this.view.ty * s) / this.view.s });
+    this.render(); // at once: resizing a canvas empties it
   };
 }

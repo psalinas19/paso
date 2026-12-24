@@ -1,7 +1,10 @@
 import { useEffect, useRef, useState } from "react";
-import { collectNotebook, safeName, shareFile, toPdf, type NotebookExport } from "./notebook";
+import { backupFile, collectNotebook, safeName, shareFiles, toPdf, type ExportedPage, type NotebookExport } from "./notebook";
+import { assetOf, pagePng, pageSvg } from "./scene";
 
-/** Choose which pages go into the PDF, or take the whole notebook as a JSON backup. */
+const worthy = (p: ExportedPage) => p.strokes.length > 0 || !!p.cells?.length || !!p.page.asset_id;
+
+/** Choose which pages leave as PDF, PNG or SVG, or take the whole notebook as a JSON backup. */
 export function ExportDialog({ notebookId, onClose, onError }: {
   notebookId: string;
   onClose: () => void;
@@ -18,7 +21,7 @@ export function ExportDialog({ notebookId, onClose, onError }: {
       (d) => {
         setData(d);
         // Start with every page that has something written on it.
-        setChosen(new Set(d.pages.filter((p) => p.strokes.length).map((p) => p.page.id)));
+        setChosen(new Set(d.pages.filter(worthy).map((p) => p.page.id)));
       },
       () => {
         onError("No se pudo leer el cuaderno para exportarlo.");
@@ -34,12 +37,11 @@ export function ExportDialog({ notebookId, onClose, onError }: {
       return next;
     });
 
-  const run = async (make: (d: NotebookExport) => Promise<[Blob, string]>) => {
+  const run = async (make: (d: NotebookExport) => Promise<[Blob, string][]>) => {
     if (!data) return;
     setBusy(true);
     try {
-      const [blob, name] = await make(data);
-      await shareFile(blob, name);
+      await shareFiles(await make(data));
     } catch {
       onError("No se pudo exportar.");
     }
@@ -51,14 +53,25 @@ export function ExportDialog({ notebookId, onClose, onError }: {
       const title = safeName(d.notebook.title);
       // One page: say which one. Several: the notebook's name.
       const which = pages.length === 1 ? ` - página ${d.pages.indexOf(pages[0]) + 1}` : "";
-      return [await toPdf(pages), `${title}${which}.pdf`];
+      return [[await toPdf(pages), `${title}${which}.pdf`]];
     });
+  /** One file per page: pictures have no pages. */
+  const each = (extension: string, draw: (p: ExportedPage) => Promise<Blob>) => () =>
+    run(async (d) => {
+      const files: [Blob, string][] = [];
+      for (const [i, p] of d.pages.entries()) {
+        if (chosen.has(p.page.id)) files.push([await draw(p), `${safeName(d.notebook.title)} - página ${i + 1}.${extension}`]);
+      }
+      return files;
+    });
+  const png = each("png", pagePng);
+  const svg = each("svg", async (p) => new Blob([pageSvg(p, await assetOf(p.page.asset_id))], { type: "image/svg+xml" }));
   const json = () =>
-    run(async (d) => [new Blob([JSON.stringify(d)], { type: "application/json" }), `${safeName(d.notebook.title)}.paso.json`]);
+    run(async (d) => [[new Blob([JSON.stringify(await backupFile(notebookId))], { type: "application/json" }), `${safeName(d.notebook.title)}.paso.json`]]);
 
   return (
     <dialog ref={dialog} className="export" onClose={onClose} aria-labelledby="export-title">
-      <h2 id="export-title">Exportar a PDF</h2>
+      <h2 id="export-title">Exportar</h2>
       {!data ? (
         <p>Leyendo el cuaderno…</p>
       ) : (
@@ -73,7 +86,7 @@ export function ExportDialog({ notebookId, onClose, onError }: {
                 <label>
                   <input type="checkbox" checked={chosen.has(p.page.id)} onChange={() => toggle(p.page.id)} />
                   Página {i + 1}
-                  {!p.strokes.length && <span className="muted"> (vacía)</span>}
+                  {!worthy(p) && <span className="muted"> (vacía)</span>}
                 </label>
               </li>
             ))}
@@ -81,6 +94,11 @@ export function ExportDialog({ notebookId, onClose, onError }: {
           <button type="button" className="primary" disabled={busy || !chosen.size} onClick={() => void pdf()}>
             {busy ? "Preparando…" : `Exportar ${chosen.size} ${chosen.size === 1 ? "página" : "páginas"} a PDF`}
           </button>
+          <div className="row">
+            <button type="button" disabled={busy || !chosen.size} onClick={() => void png()}>Imagen PNG</button>
+            <button type="button" disabled={busy || !chosen.size} onClick={() => void svg()}>Vectores SVG</button>
+          </div>
+          <p className="muted">PNG y SVG salen en un archivo por página. Para LaTeX, abre una revisión y toca «Exportar a LaTeX».</p>
           <button type="button" disabled={busy} onClick={() => void json()}>Respaldo del cuaderno completo (JSON)</button>
         </>
       )}

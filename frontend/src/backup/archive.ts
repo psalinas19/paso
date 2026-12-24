@@ -3,12 +3,14 @@
 // The rule everything here follows: nothing is deleted from the iPad until the
 // server has answered that it holds all of it.
 import Dexie from "dexie";
-import { db, loadPages, type Notebook } from "../db";
-import { restoreNotebook } from "../export/notebook";
+import { db, type Notebook } from "../db";
+import { collectNotebook, restoreNotebook } from "../export/notebook";
+import { slugify } from "../library/names";
 import { toReview } from "../review/queue";
 import { boxOf, unionBox } from "../strokes/geometry";
 import { getNotebook, getNotebookChecks, listNotebooks, type BackendConfig, type NotebookCard } from "../review/api";
-import { uploadNotebook } from "./sync";
+import { matches } from "./merge";
+import { fetchAssets, ignore, inTurn, uploadNotebook } from "./sync";
 
 async function notebooksOf(semesterId: string): Promise<Notebook[]> {
   const subjects = await db.subjects.where("semester_id").equals(semesterId).toArray();
@@ -16,16 +18,29 @@ async function notebooksOf(semesterId: string): Promise<Notebook[]> {
   return (await db.notebooks.toArray()).filter((n) => ids.has(n.subject_id));
 }
 
-/** Remove a notebook's pages and ink from this iPad. The notebook stays listed, marked as on the server. */
-async function evict(notebookIds: string[]): Promise<void> {
-  await db.transaction("rw", db.notebooks, db.pages, db.strokes, async () => {
+/**
+ * Remove a notebook's pages and ink from this iPad. The notebook stays listed,
+ * marked as on the server. Checked again in the same step that deletes: if
+ * something was written after the server confirmed its copy, nothing goes.
+ */
+async function evict(notebookIds: string[], also?: () => Promise<unknown>): Promise<void> {
+  await db.transaction("rw", [db.semesters, db.subjects, db.notebooks, db.pages, db.strokes, db.cells, db.assets, db.bases], async () => {
     for (const id of notebookIds) {
-      for (const page of await loadPages(id)) {
+      const { notebook, pages } = await collectNotebook(id);
+      const base = await db.bases.get(id);
+      if (!base || !matches(base, { title: base.title, pages })) {
+        throw new Error(`Escribiste en «${notebook.title}» mientras se guardaba, así que no quité nada de este equipo. Inténtalo de nuevo.`);
+      }
+      for (const { page } of pages) {
         await db.strokes.where("[page_id+created_at]").between([page.id, Dexie.minKey], [page.id, Dexie.maxKey]).delete();
+        if (page.asset_id && (await db.assets.get(page.asset_id))?.uploaded) await db.assets.delete(page.asset_id);
         await db.pages.delete(page.id);
       }
+      await db.cells.where("notebook_id").equals(id).delete();
+      await db.bases.delete(id);
       await db.notebooks.update(id, { evicted: true });
     }
+    await also?.();
   });
 }
 
@@ -41,14 +56,14 @@ export async function archiveSemester(config: BackendConfig, semesterId: string,
     await uploadNotebook(config, notebook.id); // throws unless the server kept all of it
     onProgress?.(++done, here.length);
   }
-  await evict(here.map((n) => n.id));
-  await db.semesters.update(semesterId, { archived: true });
+  await inTurn(() => evict(here.map((n) => n.id), () => db.semesters.update(semesterId, { archived: true })));
   return here.length;
 }
 
 /** Bring an archived notebook's pages back from the server, exactly as they were. */
 export async function downloadNotebook(config: BackendConfig, notebookId: string): Promise<void> {
-  await restoreNotebook(await getNotebook(config, notebookId), notebookId);
+  await inTurn(async () => restoreNotebook(await getNotebook(config, notebookId), notebookId));
+  await fetchAssets(config, notebookId);
 }
 
 /** Make a semester current again: every notebook comes back and can be written on. */
@@ -70,16 +85,14 @@ export async function unarchiveSemester(config: BackendConfig, semesterId: strin
 export async function freeSemester(config: BackendConfig, semesterId: string): Promise<{ freed: number; kept: number }> {
   const downloaded = (await notebooksOf(semesterId)).filter((n) => !n.evicted);
   const onServer = new Map((await listNotebooks(config)).map((card) => [card.id, card]));
-  const safe: string[] = [];
-  for (const notebook of downloaded) {
-    const card = onServer.get(notebook.id);
-    const pages = await loadPages(notebook.id);
-    let strokes = 0;
-    for (const page of pages) strokes += await db.strokes.where("[page_id+created_at]").between([page.id, Dexie.minKey], [page.id, Dexie.maxKey]).count();
-    if (card && card.pages === pages.length && card.strokes === strokes) safe.push(notebook.id);
+  let freed = 0;
+  for (const { id } of downloaded) {
+    const card = onServer.get(id), base = await db.bases.get(id);
+    // Same revision there as here, and nothing changed here since.
+    if (!card || (card.rev ?? 0) !== base?.rev) continue;
+    await inTurn(() => evict([id])).then(() => (freed += 1), () => {});
   }
-  await evict(safe);
-  return { freed: safe.length, kept: downloaded.length - safe.length };
+  return { freed, kept: downloaded.length - freed };
 }
 
 /** Notebooks the server holds that this iPad does not know: what a new or wiped iPad can recover. */
@@ -89,16 +102,14 @@ export async function recoverable(config: BackendConfig): Promise<NotebookCard[]
 }
 
 /**
- * Recover a notebook this iPad does not have: it lands in a semester and a
- * subject with the names the server filed it under (created if missing), with
- * the same ids it always had. Its reviews come back with it, marks and chats
- * included; `reviews` is null when the notebook came back but they could not.
+ * List a notebook the server holds and this device does not, in a semester and
+ * a subject with the names the server filed it under (created if missing).
+ * Its pages stay on the server until it is opened.
  */
-export async function recoverNotebook(config: BackendConfig, card: NotebookCard): Promise<{ id: string; reviews: number | null }> {
-  const data = (await getNotebook(config, card.id)) as { subject?: { template?: string } | null } | null;
+export async function shelve(card: NotebookCard): Promise<void> {
   const semesterName = card.semester_name || "Recuperado", subjectName = card.subject_name || "Recuperado";
-  const template = typeof data?.subject?.template === "string" ? data.subject.template : "generic";
   await db.transaction("rw", db.semesters, db.subjects, db.notebooks, async () => {
+    if (await db.notebooks.get(card.id)) return;
     let semester = (await db.semesters.toArray()).find((s) => s.name === semesterName && !s.archived);
     if (!semester) {
       semester = { id: crypto.randomUUID(), name: semesterName, archived: false };
@@ -106,19 +117,34 @@ export async function recoverNotebook(config: BackendConfig, card: NotebookCard)
     }
     let subject = (await db.subjects.where("semester_id").equals(semester.id).toArray()).find((s) => s.name === subjectName);
     if (!subject) {
-      subject = { id: crypto.randomUUID(), semester_id: semester.id, name: subjectName, slug: subjectName.toLowerCase().replace(/[^a-z0-9]+/g, "-"), template, tags: [] };
+      subject = { id: crypto.randomUUID(), semester_id: semester.id, name: subjectName, slug: slugify(subjectName), template: "generic", tags: [] };
       await db.subjects.add(subject);
     }
     const siblings = await db.notebooks.where("[subject_id+position]").between([subject.id, Dexie.minKey], [subject.id, Dexie.maxKey]).toArray();
     // Listed as "on the server" until its pages land, so a failed download leaves no empty notebook that could be uploaded.
     await db.notebooks.put({ id: card.id, subject_id: subject.id, title: card.title, position: (siblings.at(-1)?.position ?? -1) + 1, evicted: true });
   });
-  await restoreNotebook(data, card.id);
+}
+
+/**
+ * Bring a notebook that is only on the server to this device: its pages with
+ * the same ids they always had, and its reviews, marks and chats included.
+ * `reviews` is null when the notebook came but they could not.
+ */
+export async function recoverNotebook(config: BackendConfig, card: Pick<NotebookCard, "id"> & Partial<NotebookCard>): Promise<{ id: string; reviews: number | null }> {
+  ignore([card.id], false); // wanted again, if it had been deleted here
+  if (card.title !== undefined) await shelve(card as NotebookCard);
+  const data = (await getNotebook(config, card.id)) as { subject?: { template?: string } | null } | null;
+  await inTurn(() => restoreNotebook(data, card.id));
+  // How its subject is read travels in the notebook, not in the list it was shelved from.
+  const notebook = await db.notebooks.get(card.id), subject = notebook && (await db.subjects.get(notebook.subject_id));
+  if (subject?.template === "generic" && typeof data?.subject?.template === "string") await db.subjects.update(subject.id, { template: data.subject.template });
+  await fetchAssets(config, card.id);
   return { id: card.id, reviews: await recoverReviews(config, card.id).catch(() => null) };
 }
 
 /** Bring back the reviews made on a notebook's pages. One already here is newer than the server's: it stays. */
-async function recoverReviews(config: BackendConfig, notebookId: string): Promise<number> {
+export async function recoverReviews(config: BackendConfig, notebookId: string): Promise<number> {
   const stored = await getNotebookChecks(config, notebookId);
   let brought = 0;
   for (const { check, page_id, strokes, created_at, chat } of stored) {

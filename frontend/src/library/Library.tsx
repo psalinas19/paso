@@ -1,11 +1,14 @@
 import { useLiveQuery } from "dexie-react-hooks";
 import { useState, type FormEvent } from "react";
 import { Thumbnail } from "../canvas/PagesPanel";
-import { archiveSemester, downloadNotebook, freeSemester, recoverable, recoverNotebook, unarchiveSemester } from "../backup/archive";
+import { archiveSemester, freeSemester, recoverable, recoverNotebook, unarchiveSemester } from "../backup/archive";
 import { BackupLine } from "../backup/BackupLine";
 import { db, type Notebook, type Page } from "../db";
 import { deleteNotebookCopy, loadConfig, type NotebookCard } from "../review/api";
-import { ImportError, importNotebookFile } from "../export/notebook";
+import { importFiles } from "../import/document";
+import { PracticeDialog } from "../practice/PracticeDialog";
+import { startExam } from "../practice/rounds";
+import { ImportError } from "../export/notebook";
 import {
   createNotebook, createSemester, createSubject, deleteNotebook, deleteSemester, deleteSubject,
   moveNotebook, rename, setTemplate, TEMPLATES,
@@ -15,11 +18,13 @@ import {
 const COVER_W = 132;
 
 interface Props {
-  onOpen(notebookId: string): void;
+  onOpen(notebookId: string, pageId?: string): void;
   /** Open the error bank. */
   onErrors(): void;
   /** Open the search over reviews. */
   onSearch(): void;
+  /** Open the map of what the notes cover. */
+  onMap(): void;
   onError(message: string): void;
 }
 
@@ -55,7 +60,7 @@ function AddForm({ label, placeholder, onAdd, children }: {
   );
 }
 
-export function Library({ onOpen, onErrors, onSearch, onError }: Props) {
+export function Library({ onOpen, onErrors, onSearch, onMap, onError }: Props) {
   // Live queries: the screen follows the database, no manual refresh after each action.
   const data = useLiveQuery(async () => ({
     semesters: (await db.semesters.toArray()).sort((a, b) => b.name.localeCompare(a.name)),
@@ -67,6 +72,7 @@ export function Library({ onOpen, onErrors, onSearch, onError }: Props) {
   }));
   // What a long job is doing right now ("Archivando: 2 de 5"), and what the server holds that this iPad does not.
   const [working, setWorking] = useState("");
+  const [examOf, setExamOf] = useState<Notebook | null>(null);
   const [lost, setLost] = useState<NotebookCard[] | null>(null);
   if (!data) return null;
 
@@ -80,13 +86,9 @@ export function Library({ onOpen, onErrors, onSearch, onError }: Props) {
     }
     setWorking("");
   };
-  /** A notebook whose pages are on the server is downloaded first; then it opens like any other. */
   const open = (notebook: Notebook) => {
-    if (!notebook.evicted) return onOpen(notebook.id);
-    void job("Descargando el cuaderno", async () => {
-      await downloadNotebook(loadConfig(), notebook.id);
-      onOpen(notebook.id);
-    });
+    // While a semester is being archived its notebooks are on their way out: writing now would only stop it.
+    if (!working) onOpen(notebook.id);
   };
   const archive = (id: string, name: string) => {
     const sure = window.confirm(
@@ -107,14 +109,15 @@ export function Library({ onOpen, onErrors, onSearch, onError }: Props) {
     const name = window.prompt("Nuevo nombre", current)?.trim();
     if (name && name !== current) void guard(rename(kind, id, name));
   };
-  /** Restore a `.paso.json` backup as a new notebook of this subject. */
+  /** Notes from elsewhere (PDF, pictures) or a `.paso.json` backup, as new notebooks of this subject. */
   const importInto = (subjectId: string, input: HTMLInputElement) => {
-    const file = input.files?.[0];
+    const files = [...(input.files ?? [])];
     input.value = ""; // so picking the same file again fires the event
-    if (!file) return;
-    importNotebookFile(file, subjectId).catch((error) =>
-      onError(error instanceof ImportError ? error.message : "No se pudo importar el cuaderno."),
-    );
+    if (!files.length) return;
+    void job("Importando", (progress) =>
+      importFiles(files, subjectId, progress).catch((error) => {
+        throw error instanceof ImportError ? error : new Error("No se pudo importar. Si el archivo es muy grande, divídelo en partes.");
+      }));
   };
   const askNew = (subjectId: string) => {
     const name = window.prompt("Nombre del cuaderno nuevo")?.trim();
@@ -131,11 +134,23 @@ export function Library({ onOpen, onErrors, onSearch, onError }: Props) {
     <main className="library">
       <header className="top">
         <h1>Write</h1>
+        <button type="button" className="quiet" onClick={onMap}>Mapa</button>
         <button type="button" className="quiet" onClick={onSearch}>Buscar</button>
         <button type="button" onClick={onErrors}>{data.pending ? `Mis errores (${data.pending})` : "Mis errores"}</button>
       </header>
       <BackupLine onError={onError} />
       {working && <div className="banner" role="status">{working}</div>}
+      {examOf && (
+        <PracticeDialog
+          key={examOf.id}
+          subjectName={examOf.title}
+          onStart={async (count, exam, requestId) => {
+            const started = await startExam(loadConfig(), examOf.id, count, exam, requestId);
+            onOpen(started.notebookId, started.pageId);
+          }}
+          onClose={() => setExamOf(null)}
+        />
+      )}
       {active.map((semester) => (
         <section key={semester.id}>
           <header>
@@ -180,6 +195,7 @@ export function Library({ onOpen, onErrors, onSearch, onError }: Props) {
                           <div id={menu} popover="auto" className="menu sheet">
                             <p>{notebook.title}</p>
                             <button type="button" popoverTarget={menu} popoverTargetAction="hide" onClick={() => open(notebook)}>Abrir</button>
+                            <button type="button" popoverTarget={menu} popoverTargetAction="hide" disabled={!!notebook.evicted} onClick={() => setExamOf(notebook)}>Examen de estos apuntes…</button>
                             <button type="button" popoverTarget={menu} popoverTargetAction="hide" onClick={() => askRename("notebook", notebook.id, notebook.title)}>Cambiar nombre</button>
                             <button type="button" popoverTarget={menu} popoverTargetAction="hide" disabled={i === 0} onClick={() => void guard(moveNotebook(notebook.id, -1))}>Mover antes</button>
                             <button type="button" popoverTarget={menu} popoverTargetAction="hide" disabled={i === notebooks.length - 1} onClick={() => void guard(moveNotebook(notebook.id, 1))}>Mover después</button>
@@ -196,9 +212,16 @@ export function Library({ onOpen, onErrors, onSearch, onError }: Props) {
                     </li>
                   </ul>
                   <label className="import">
-                    Importar cuaderno desde un respaldo (.json)…
-                    <input type="file" accept=".json,application/json" onChange={(e) => importInto(subject.id, e.currentTarget)} />
+                    Importar apuntes (PDF, fotos) o un respaldo (.json)…
+                    <input type="file" multiple disabled={!!working} accept="application/pdf,.pdf,image/*,.json,application/json" onChange={(e) => importInto(subject.id, e.currentTarget)} />
                   </label>
+                  <details className="how">
+                    <summary>¿Cómo traigo mis notas de otra app?</summary>
+                    <p>
+                      Expórtalas a PDF y elige ese PDF aquí: en GoodNotes y Notability con Compartir → PDF; en OneNote con Imprimir o Compartir → PDF; en
+                      Samsung Notes con Guardar como archivo → PDF. Llegan como hojas para escribir encima; la tinta vieja ya no se puede editar trazo por trazo.
+                    </p>
+                  </details>
                 </article>
               );
             })}
@@ -258,7 +281,7 @@ export function Library({ onOpen, onErrors, onSearch, onError }: Props) {
       )}
       <section className="recover">
         <h2>Recuperar del servidor</h2>
-        <p className="muted">Si este iPad es nuevo o Safari borró sus datos, aquí aparecen los cuadernos que el servidor guarda y este iPad no tiene.</p>
+        <p className="muted">Aquí aparecen los cuadernos que el servidor guarda y este equipo no tiene: los que borraste aquí, o los que Safari perdió.</p>
         <button type="button" disabled={!!working} onClick={() => void job("Buscando en el servidor", async () => setLost(await recoverable(loadConfig())))}>
           Buscar en el servidor
         </button>

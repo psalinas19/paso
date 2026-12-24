@@ -24,5 +24,8 @@ test("upgrading a phase 1 database keeps every stroke and adds the newer tables"
   expect(await db.errors.count()).toBe(0); // v4: the error bank's offline copy
   expect(await db.practice.count()).toBe(0); // v5: rounds of practice
   expect(await db.plots.count()).toBe(0); // v6: saved graphs
-  expect(db.verno).toBe(6);
+  expect(await db.assets.count()).toBe(0); // v7: imported pages, Python cells, sync bases
+  expect(await db.cells.count()).toBe(0);
+  expect(await db.bases.count()).toBe(0);
+  expect(db.verno).toBe(7);
 });

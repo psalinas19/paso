@@ -16,7 +16,7 @@ export interface BankActions {
   onChange(id: number, change: { error_type?: string | null; topic?: string | null; resolved?: boolean }): Promise<unknown>;
   onRemove(id: number): Promise<unknown>;
   /** Start a round of practice for a subject. Absent where it cannot be started. */
-  onPractice?(subjectName: string, count: number, exam: boolean): Promise<void>;
+  onPractice?(subjectName: string, count: number, exam: boolean, requestId: string): Promise<void>;
 }
 
 const day = (iso: string) => new Date(iso).toLocaleDateString("es-MX", { dateStyle: "medium" });
@@ -187,7 +187,7 @@ export function BankScreen({ entries, taxonomy, status, actions, rounds = [], on
               <PracticeDialog
                 subjectName={subject.name}
                 pending={subject.open}
-                onStart={(count, exam) => actions.onPractice!(subject.name, count, exam)}
+                onStart={(count, exam, requestId) => actions.onPractice!(subject.name, count, exam, requestId)}
                 onClose={() => setPractising(null)}
               />
             )}
@@ -243,8 +243,8 @@ export function ErrorsView({ onBack, onOpen }: { onBack(): void; onOpen(notebook
       actions={{
         onChange: (id, change) => changeInBank(loadConfig(), id, change),
         onRemove: (id) => removeFromBank(loadConfig(), id),
-        onPractice: async (subjectName, count, exam) => {
-          const started = await startRound(loadConfig(), subjectName, count, exam);
+        onPractice: async (subjectName, count, exam, requestId) => {
+          const started = await startRound(loadConfig(), subjectName, count, exam, requestId);
           onOpen(started.notebookId, started.pageId);
         },
       }}

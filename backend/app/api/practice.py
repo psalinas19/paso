@@ -13,6 +13,7 @@ A page with only the statement on it is not an attempt.
 import uuid
 from collections.abc import Callable
 from contextlib import AbstractContextManager
+from itertools import zip_longest
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
@@ -275,7 +276,9 @@ def add_practice_routes(app: FastAPI, Db, auth: list, core: Core) -> None:
             if check is not None:
                 steps, _ = current_steps(check)
                 found.append("\n".join(step.latex for step in steps if step.legible))
-        return found + body.notes
+        # In turns, so that many reviews do not leave the imported pages out.
+        pairs = zip_longest(found, body.notes, fillvalue="")
+        return [piece for pair in pairs for piece in pair]
 
     def write_round(db: Session, body: GenerateRequest, round_id: str) -> PracticeOut:
         name = body.subject_name.strip()

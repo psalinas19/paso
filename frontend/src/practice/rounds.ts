@@ -2,8 +2,9 @@
 // keeps score; here each exercise gets a page of a "Repaso" notebook, and the
 // round is remembered so the statement can be shown above its page.
 import Dexie from "dexie";
-import { db, loadPages, type PracticeRound } from "../db";
-import { postPractice, type BackendConfig, type Exercise, type PracticeProgress } from "../review/api";
+import { markPending } from "../backup/sync";
+import { db, loadPages, type PracticeRound, type Subject } from "../db";
+import { postPractice, type BackendConfig, type Exercise, type PracticeProgress, type PracticeResponse } from "../review/api";
 
 export const PRACTICE_NOTEBOOK = "Repaso";
 
@@ -19,11 +20,43 @@ export interface Started {
  * end of the subject's "Repaso" notebook (created the first time). Practice
  * stays out of the class notes.
  */
-export async function startRound(config: BackendConfig, subjectName: string, count: number, exam: boolean): Promise<Started> {
-  const subject = (await db.subjects.toArray()).find((s) => s.name === subjectName);
+export async function startRound(config: BackendConfig, subjectName: string, count: number, exam: boolean, requestId?: string): Promise<Started> {
+  const named = (await db.subjects.toArray()).filter((s) => s.name === subjectName);
+  const archived = await Promise.all(named.map((s) => isArchived(s)));
+  const subject = named.find((_, i) => !archived[i]);
   // Checked before spending: without the subject there is nowhere to put the pages.
+  if (!subject && named.length) throw new Error(`La materia «${subjectName}» está en un semestre archivado, que es de solo lectura. Desarchívalo para repasarla.`);
   if (!subject) throw new Error(`No encuentro la materia «${subjectName}» en la biblioteca. ¿Le cambiaste el nombre? Créala de nuevo o renómbrala.`);
-  const made = await postPractice(config, { subject_name: subjectName, count, exam });
+  return layOut(await postPractice(config, { subject_name: subjectName, count, exam, request_id: requestId }), subject);
+}
+
+const isArchived = async (subject: Subject) => !!(await db.semesters.get(subject.semester_id))?.archived;
+
+/** What of a notebook an exam can be made from: the reviews made on it and the text of its imported pages. */
+export async function notesOf(notebookId: string): Promise<{ checks: string[]; texts: string[] }> {
+  const reviews = await db.reviews.where("notebook_id").equals(notebookId).toArray();
+  return {
+    checks: reviews.sort((a, b) => b.created_at - a.created_at).slice(0, 80).map((r) => r.id),
+    texts: (await loadPages(notebookId)).flatMap((p) => (p.text?.trim() ? [p.text] : [])).slice(0, 80),
+  };
+}
+
+/** An exam on what a notebook covers, laid out like any other round. */
+export async function startExam(config: BackendConfig, notebookId: string, count: number, exam: boolean, requestId?: string): Promise<Started> {
+  const notebook = await db.notebooks.get(notebookId);
+  const subject = notebook && (await db.subjects.get(notebook.subject_id));
+  if (!subject) throw new Error("Ese cuaderno ya no existe.");
+  if (await isArchived(subject)) throw new Error("Ese cuaderno está en un semestre archivado, que es de solo lectura. Desarchívalo para hacer el examen.");
+  const { checks, texts } = await notesOf(notebookId);
+  if (!checks.length && !texts.length) throw new Error("La app todavía no ha leído nada de este cuaderno: revisa algún desarrollo o importa un PDF que tenga texto.");
+  const made = await postPractice(config, {
+    subject_name: subject.name, count, exam, request_id: requestId, check_ids: checks, notes: texts,
+    subject: subject.template === "generic" ? "general" : subject.template,
+  });
+  return layOut(made, subject);
+}
+
+function layOut(made: PracticeResponse, subject: Subject): Promise<Started> {
   return db.transaction("rw", db.notebooks, db.pages, db.practice, async () => {
     const notebooks = await db.notebooks.where("[subject_id+position]").between([subject.id, Dexie.minKey], [subject.id, Dexie.maxKey]).toArray();
     let notebook = notebooks.find((n) => n.title === PRACTICE_NOTEBOOK);
@@ -50,6 +83,9 @@ export async function startRound(config: BackendConfig, subjectName: string, cou
     };
     await db.practice.put(round);
     return { round, notebookId: notebook.id, pageId: exercises[0].page_id };
+  }).then((started) => {
+    markPending(started.notebookId);
+    return started;
   });
 }
 

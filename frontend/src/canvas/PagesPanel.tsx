@@ -1,6 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { useLiveQuery } from "dexie-react-hooks";
+import { useEffect, useRef } from "react";
 import { loadPages, loadStrokes, type Page } from "../db";
 import { outlinePoints, svgPath } from "../strokes/outline";
+import { loadPicture } from "./pictures";
 import { BACKGROUND_COLOR, backgroundLines, PAGE_H, PAGE_W } from "./view";
 
 const THUMB_W = 132; // CSS px
@@ -12,7 +14,7 @@ export function Thumbnail({ page, width = THUMB_W }: { page: Page; width?: numbe
     const canvas = ref.current!;
     let cancelled = false;
     const draw = async () => {
-      const strokes = await loadStrokes(page.id);
+      const [strokes, picture] = await Promise.all([loadStrokes(page.id), page.asset_id ? loadPicture(page.asset_id) : null]);
       if (cancelled) return;
       const dpr = window.devicePixelRatio || 1;
       const scale = (width / PAGE_W) * dpr;
@@ -30,6 +32,7 @@ export function Thumbnail({ page, width = THUMB_W }: { page: Page; width?: numbe
       ctx.strokeStyle = BACKGROUND_COLOR;
       ctx.lineWidth = 0.5;
       ctx.stroke();
+      if (picture) ctx.drawImage(picture, 0, 0, PAGE_W, PAGE_H);
       for (const stroke of strokes) {
         const highlighter = stroke.tool === "highlighter";
         ctx.globalAlpha = highlighter ? 0.35 : 1;
@@ -50,7 +53,7 @@ export function Thumbnail({ page, width = THUMB_W }: { page: Page; width?: numbe
       cancelled = true;
       observer.disconnect();
     };
-  }, [page.id, page.background, width]);
+  }, [page.id, page.background, page.asset_id, width]);
   return <canvas ref={ref} style={{ width, height: (width * PAGE_H) / PAGE_W }} />;
 }
 
@@ -61,17 +64,14 @@ export function PagesPanel({ notebookId, current, onGo, onClose }: {
   onGo: (index: number) => void;
   onClose: () => void;
 }) {
-  const [pages, setPages] = useState<Page[]>([]);
+  const pages = useLiveQuery(() => loadPages(notebookId), [notebookId]) ?? [];
   const here = useRef<HTMLLIElement>(null);
-  useEffect(() => {
-    void loadPages(notebookId).then(setPages);
-  }, [notebookId]);
   // Open on the page you are on, not at the top of a long notebook.
   useEffect(() => {
     // In braces on purpose: newer browsers return a promise from scrollIntoView,
     // and an effect that returns anything but a clean-up function crashes on unmount.
     here.current?.scrollIntoView({ block: "center" });
-  }, [pages]);
+  }, [pages.length > 0]);
   return (
     <aside className="pages" aria-label="Páginas">
       <header>

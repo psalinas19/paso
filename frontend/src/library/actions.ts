@@ -1,8 +1,10 @@
 // Everything that creates, renames, reorders or deletes library data.
 // Deletes cascade inside one transaction: either all of it goes or none.
 import Dexie from "dexie";
+import { announce } from "../backup/live";
 import { forget, markPending } from "../backup/sync";
 import { db, loadPages, type Notebook, type Page } from "../db";
+import { slugify } from "./names";
 
 export const TEMPLATES = [
   { id: "generic", name: "Genérica" },
@@ -11,14 +13,6 @@ export const TEMPLATES = [
   { id: "dinamica", name: "Dinámica" },
   { id: "metodos", name: "Métodos Numéricos" },
 ];
-
-const slugify = (name: string) =>
-  name
-    .normalize("NFD")
-    .replace(/[̀-ͯ]/g, "")
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-|-$/g, "");
 
 const strokesOf = (pageId: string) =>
   db.strokes.where("[page_id+created_at]").between([pageId, Dexie.minKey], [pageId, Dexie.maxKey]);
@@ -66,15 +60,16 @@ export function setTemplate(subjectId: string, template: string) {
 }
 
 /** Everything that belongs to a notebook and means nothing without it. */
-const NOTEBOOK_TABLES = [db.notebooks, db.pages, db.strokes, db.reviews, db.queue, db.plots, db.practice];
+const NOTEBOOK_TABLES = [db.notebooks, db.pages, db.strokes, db.reviews, db.queue, db.plots, db.practice, db.cells, db.assets, db.bases];
 
 async function removeNotebook(id: string) {
   for (const page of await loadPages(id)) {
     await strokesOf(page.id).delete();
+    if (page.asset_id) await db.assets.delete(page.asset_id);
     await db.pages.delete(page.id);
   }
   // This iPad's copies: the reviews themselves stay on the server, where the search still finds them.
-  for (const table of [db.reviews, db.queue, db.plots, db.practice]) await table.where("notebook_id").equals(id).delete();
+  for (const table of [db.reviews, db.queue, db.plots, db.practice, db.cells, db.bases]) await table.where("notebook_id").equals(id).delete();
   await db.notebooks.delete(id);
   forget(id);
 }
@@ -112,9 +107,15 @@ export function moveNotebook(id: string, direction: -1 | 1) {
   });
 }
 
+/** Tell every surface showing the notebook which pages it has now. */
+async function announcePages(notebookId: string, gonePages: string[] = []) {
+  announce(notebookId, { pages: await loadPages(notebookId), gonePages });
+  markPending(notebookId);
+}
+
 /** Swap a page with its neighbour above (-1) or below (+1). */
-export function movePage(id: string, direction: -1 | 1) {
-  return db.transaction("rw", db.pages, async () => {
+export async function movePage(id: string, direction: -1 | 1) {
+  const moved = await db.transaction("rw", db.pages, async () => {
     const page = await db.pages.get(id);
     if (!page) return;
     const all = await loadPages(page.notebook_id);
@@ -122,15 +123,27 @@ export function movePage(id: string, direction: -1 | 1) {
     if (!other) return;
     await db.pages.update(id, { position: other.position });
     await db.pages.update(other.id, { position: page.position });
+    return page.notebook_id;
   });
+  if (moved) await announcePages(moved);
 }
 
-/** Delete a page and its strokes. A notebook never ends up with no pages: the last one is only emptied. */
-export function deletePage(id: string) {
-  return db.transaction("rw", db.pages, db.strokes, async () => {
+/**
+ * Delete a page with everything on it. A notebook never ends up with no
+ * pages: the last one is replaced by a blank one.
+ */
+export async function deletePage(id: string) {
+  const from = await db.transaction("rw", db.pages, db.strokes, db.cells, db.assets, async () => {
     const page: Page | undefined = await db.pages.get(id);
     if (!page) return;
+    if ((await loadPages(page.notebook_id)).length === 1) {
+      await db.pages.add({ id: crypto.randomUUID(), notebook_id: page.notebook_id, position: page.position, background: page.background });
+    }
     await strokesOf(id).delete();
-    if ((await loadPages(page.notebook_id)).length > 1) await db.pages.delete(id);
+    await db.cells.where("page_id").equals(id).delete();
+    if (page.asset_id) await db.assets.delete(page.asset_id);
+    await db.pages.delete(id);
+    return page.notebook_id;
   });
+  if (from) await announcePages(from, [id]);
 }
