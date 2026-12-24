@@ -21,7 +21,7 @@ El usuario pidió el 2026-12-24 escribir en un equipo y verlo en los demás. Sus
 
 **La primera vez, un equipo que ya respaldaba no recibe lo que le falta:** o lo borró, o nunca lo tuvo. Eso sigue en *Recuperar del servidor*. Un equipo nuevo sí los lista todos.
 
-**Las imágenes van aparte** (`/api/assets`): pesan y nunca cambian, así que se suben una vez, no con cada trazo. En los respaldos se guardan una sola vez junto a los archivos diarios (`backups/assets`), no dentro de cada uno: con 23 archivos retenidos habrían llenado el disco del servidor.
+**Las imágenes van aparte** (`/api/assets`): pesan y nunca cambian, así que se suben una vez, no con cada trazo. En los respaldos se guardan una sola vez junto a los archivos diarios (`backups/assets`), no dentro de cada uno: con más de 30 archivos retenidos habrían llenado el disco del servidor.
 
 ## Consecuencias y límites
 

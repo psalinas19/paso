@@ -24,7 +24,9 @@ def _figures():
     found = []
     for number in plt.get_fignums()[:4]:
         data = io.BytesIO()
-        plt.figure(number).savefig(data, format="png", dpi=130, bbox_inches="tight")
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")  # about the library's own insides, not the cell
+            plt.figure(number).savefig(data, format="png", dpi=130, bbox_inches="tight")
         found.append("data:image/png;base64," + base64.b64encode(data.getvalue()).decode())
     plt.close("all")
     return found
