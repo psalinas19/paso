@@ -32,6 +32,7 @@ export function Thumbnail({ page, width = THUMB_W }: { page: Page; width?: numbe
       ctx.strokeStyle = BACKGROUND_COLOR;
       ctx.lineWidth = 0.5;
       ctx.stroke();
+      ctx.imageSmoothingQuality = "high"; // a page shrunk ten times over
       if (picture) ctx.drawImage(picture, 0, 0, PAGE_W, PAGE_H);
       for (const stroke of strokes) {
         const highlighter = stroke.tool === "highlighter";

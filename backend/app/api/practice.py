@@ -13,9 +13,9 @@ A page with only the statement on it is not an attempt.
 import uuid
 from collections.abc import Callable
 from contextlib import AbstractContextManager
-from itertools import zip_longest
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from itertools import zip_longest
 
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, ConfigDict

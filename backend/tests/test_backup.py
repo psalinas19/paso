@@ -291,3 +291,36 @@ def test_while_the_remote_is_away_the_retries_do_not_fill_the_disk(settings, mon
     monkeypatch.setattr(backup, "_rclone", back)
     done = backup.run_once(remote, NOW + timedelta(hours=48))
     assert done["ok"] is True and there == [done["archive"]]
+
+
+def test_pictures_of_imported_pages_are_kept_once_and_come_back(settings, monkeypatch):
+    fill(settings)
+    pictures = settings.data_dir / "assets"
+    pictures.mkdir(exist_ok=True)
+    (pictures / "one.jpg").write_bytes(b"1" * 1000)
+    (pictures / "half.tmp").write_bytes(b"?")
+    calls = []
+
+    def rclone(*args):
+        calls.append(args)
+        names = [p.name for p in settings.resolved_backup_dir.glob("paso-*")]
+        return "\n".join([*names, "assets/"])
+
+    monkeypatch.setattr(backup, "_rclone", rclone)
+    settings.backup_remote = "r2:write"
+    archive = backup.create(settings)
+    with tarfile.open(archive) as tar:
+        assert not [n for n in tar.getnames() if n.startswith("assets")]
+    kept = settings.resolved_backup_dir / "assets"
+    assert [p.name for p in kept.iterdir()] == ["one.jpg"]
+    assert (kept / "one.jpg").samefile(pictures / "one.jpg")  # takes no room twice
+
+    backup.push(settings, archive)
+    assert ("copy", "--size-only", str(kept), "r2:write/assets") in calls
+    assert not [c for c in calls if c[0] == "sync"]
+    backup.fetch(settings)
+    assert ("copy", "--size-only", "r2:write/assets", str(kept)) in calls
+
+    shutil.rmtree(settings.data_dir)
+    backup.restore(settings, archive)
+    assert (pictures / "one.jpg").read_bytes() == b"1" * 1000

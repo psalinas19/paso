@@ -1741,7 +1741,23 @@ html:has(.library) body {
   min-width: 0;
   min-height: 0;
   contain: layout paint;
+  container-type: inline-size;
   background: #e9e6df;
+}
+
+/* Half of a landscape iPad: narrower buttons, so that all of them, ⋯ included, stay in sight. */
+@container (max-width: 730px) {
+  .toolbar .tool {
+    width: 32px;
+  }
+
+  .toolbar .sep {
+    margin: 0 1px;
+  }
+
+  .toolbar {
+    gap: 1px;
+  }
 }
 
 /* Which half a tab opens into. */
@@ -2036,7 +2052,11 @@ html:has(.library) body {
   min-height: 44px;
 }
 
-.chart aside .link {
+.library .chart aside .link {
+  flex: 1;
+  padding: 0;
+  background: transparent;
+  color: #1d4ed8;
   text-align: left;
 }
 

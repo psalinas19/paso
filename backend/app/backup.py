@@ -5,6 +5,10 @@ with SQLite's own backup API, so it is consistent even while the API is
 answering), the images of the reviews and the server's copies of the
 notebooks. Archives are plain .tar.gz files that open without this program.
 
+The pictures of imported pages are not in them: they are heavy and never
+change, so a copy in every archive would fill the disk. They are kept once, in
+an `assets` folder beside the archives, here and on the remote.
+
     python -m app.backup create            # make one now (and upload it, if a remote is set)
     python -m app.backup list              # what exists here and on the remote
     python -m app.backup fetch [NAME]      # bring one back from the remote (the newest by default)
@@ -38,7 +42,9 @@ SUFFIX = ".tar.gz"
 STAMP = "%Y%m%d-%H%M%S"
 STATUS_FILE = "status.json"
 #: What an archive holds besides the database, relative to the data directory.
-FOLDERS = ("images", "notebooks", "assets")
+FOLDERS = ("images", "notebooks")
+#: What is kept once beside the archives instead of inside each one.
+PICTURES = "assets"
 MANIFEST = "manifest.json"
 DATABASE = "paso.db"
 
@@ -96,6 +102,26 @@ def _database_file(settings: Settings) -> Path:
     return Path(url.removeprefix("sqlite:///"))
 
 
+def _add_missing(source: Path, target: Path) -> None:
+    """Bring to `target` the pictures of `source` it lacks. Nothing is ever removed.
+
+    On the same disk both folders share the file (a hard link) and it takes no
+    room; it is safe because a picture is written once and never edited."""
+    if not source.is_dir():
+        return
+    target.mkdir(parents=True, exist_ok=True)
+    for picture in source.iterdir():
+        kept = target / picture.name
+        if picture.suffix == ".tmp" or not picture.is_file() or kept.exists():
+            continue
+        try:
+            os.link(picture, kept)
+        except OSError:  # another disk, or one without links
+            fresh = kept.with_suffix(".tmp")
+            shutil.copy2(picture, fresh)
+            fresh.replace(kept)
+
+
 def create(settings: Settings, now: datetime | None = None) -> Path:
     """Write one archive of the data directory into the backup folder."""
     now = now or datetime.now(UTC)
@@ -130,7 +156,8 @@ def create(settings: Settings, now: datetime | None = None) -> Path:
             for folder in counts:
                 tar.add(settings.data_dir / folder, arcname=folder)
         partial.replace(archive)  # a half-written archive never carries the real name
-    _hand_over(settings, archive)
+    _add_missing(settings.data_dir / PICTURES, target_dir / PICTURES)
+    _hand_over(settings, archive, target_dir / PICTURES)
     return archive
 
 
@@ -205,6 +232,11 @@ def prune(settings: Settings, now: datetime | None = None, remote: bool = True) 
 
 
 def push(settings: Settings, archive: Path) -> None:
+    pictures = settings.resolved_backup_dir / PICTURES
+    if pictures.is_dir():
+        # Only what is missing there goes up. "copy" never deletes (unlike "sync").
+        there = f"{settings.backup_remote.rstrip('/')}/{PICTURES}"
+        _rclone("copy", "--size-only", str(pictures), there)
     _rclone("copy", str(archive), settings.backup_remote)
     if archive.name not in remote_names(settings.backup_remote):
         raise BackupError("Subí el respaldo pero no aparece en el almacenamiento externo.")
@@ -214,6 +246,7 @@ def fetch(settings: Settings, name: str | None = None) -> Path:
     """Bring an archive back from the remote (the newest when no name is given)."""
     if not settings.backup_remote:
         raise BackupError("No hay almacenamiento externo configurado (BACKUP_REMOTE).")
+    remote = settings.backup_remote.rstrip("/")
     names = sorted(remote_names(settings.backup_remote))
     if not names:
         raise BackupError("El almacenamiento externo no tiene ningún respaldo.")
@@ -222,8 +255,10 @@ def fetch(settings: Settings, name: str | None = None) -> Path:
         raise BackupError(f"No existe el respaldo '{wanted}' en el almacenamiento externo.")
     folder = settings.resolved_backup_dir
     folder.mkdir(parents=True, exist_ok=True)
-    _rclone("copy", f"{settings.backup_remote.rstrip('/')}/{wanted}", str(folder))
-    _hand_over(settings, folder / wanted)
+    _rclone("copy", f"{remote}/{wanted}", str(folder))
+    if f"{PICTURES}/" in _rclone("lsf", settings.backup_remote).split("\n"):
+        _rclone("copy", "--size-only", f"{remote}/{PICTURES}", str(folder / PICTURES))
+    _hand_over(settings, folder / wanted, folder / PICTURES)
     return folder / wanted
 
 
@@ -285,6 +320,8 @@ def restore(settings: Settings, archive: Path, force: bool = False) -> Path | No
         for folder in FOLDERS:
             if (unpacked / folder).is_dir():
                 shutil.move(str(unpacked / folder), data / folder)
+    # Those already here stay: they never change, and one too many does no harm.
+    _add_missing(scratch / PICTURES, data / PICTURES)
     _hand_over(settings, data, database, *([aside] if aside else []))
     return aside
 

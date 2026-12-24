@@ -44,9 +44,14 @@ api -X PUT "http://localhost:$PORT/api/notebooks/$NOTEBOOK?semester=2026-2" \
        "notebook":{"id":"'$NOTEBOOK'","title":"Tarea 3"},
        "pages":[{"page":{"id":"p1","background":"grid"},"strokes":[{"id":"s1","points":[[1,2,0.5]]}]}]}' >/dev/null
 
+# Una página importada: su imagen se respalda aparte de los archivos diarios.
+PICTURE=7c9e6679-7425-40de-944b-e07fc1f90ae7
+PNG=iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==
+base64 -d <<<"$PNG" | api -X POST "http://localhost:$PORT/api/assets/$PICTURE" -F "image=@-;filename=p.png" >/dev/null
+
 echo "2. Hace el respaldo y lo copia fuera del servidor"
 docker exec paso-prueba python -m app.backup create
-ls "$OFFSITE"/paso-*.tar.gz >/dev/null
+ls "$OFFSITE"/paso-*.tar.gz "$OFFSITE/assets/$PICTURE.png" >/dev/null
 api "http://localhost:$PORT/api/backup/status" | grep -q '"offsite":true'
 
 echo "3. Borra el servidor: contenedor, datos y respaldos locales"
@@ -62,6 +67,7 @@ start
 api "http://localhost:$PORT/api/notebooks" | grep -q '"title":"Tarea 3"'
 api "http://localhost:$PORT/api/notebooks/$NOTEBOOK" | grep -q '"paso-notebook"'
 api "http://localhost:$PORT/api/notebooks" | grep -q '"semester_name":"2026-2"'
+api "http://localhost:$PORT/api/assets/$PICTURE" | cmp - <(base64 -d <<<"$PNG")
 
 echo "6. Restaura otra vez, ahora desde una consola de root (así entra 'fly ssh console')"
 docker exec -u root -w / paso-prueba sh -c \

@@ -6,7 +6,7 @@ import { listNotebooks, loadConfig, type BackendConfig, type NotebookCard } from
 import { shelve } from "./archive";
 import { ignore, ignored, pullNotebook, syncedAt, uploadPending } from "./sync";
 
-const EVERY = 4000;
+const EVERY = 2500;
 /** With nothing happening on any device for a while, asking this often is enough. */
 const IDLE_EVERY = 20_000;
 const IDLE_AFTER = 5 * 60_000;

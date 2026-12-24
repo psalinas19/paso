@@ -2,7 +2,7 @@ import "fake-indexeddb/auto";
 import { afterEach, expect, test, vi } from "vitest";
 import { db, loadPages, type PracticeRound } from "../db";
 import type { Exercise } from "../review/api";
-import { describeAttempt, describeRound, exerciseOnPage, followExercise, resumePage, startRound } from "./rounds";
+import { describeAttempt, describeRound, exerciseOnPage, followExercise, resumePage, startExam, startRound } from "./rounds";
 
 afterEach(async () => {
   vi.unstubAllGlobals();
@@ -124,4 +124,29 @@ test("an attempt is described by what it did to the streak", () => {
   expect(describeAttempt(exercise("a", { status: "unchecked" })).tone).toBe("idle");
   expect(describeAttempt(exercise("a")).text).not.toContain("examen");
   expect(describeAttempt(exercise("a", { exam: true })).text).toContain("Modo examen");
+});
+
+test("a subject of an archived semester is refused before anything is paid", async () => {
+  await library();
+  await db.semesters.put({ id: "sem", name: "2026-1", archived: true } as never);
+  const fetch = backend(made);
+  await expect(startRound(config, "ED 2026-2", 3, false)).rejects.toThrow("archivado");
+  await expect(startExam(config, "class", 3, true)).rejects.toThrow("archivado");
+  expect(fetch).not.toHaveBeenCalled();
+  await db.semesters.clear();
+});
+
+test("an exam from the notes sends the reviews and the imported text of that notebook, and nothing when there is none", async () => {
+  await library();
+  const fetch = backend(made);
+  await expect(startExam(config, "class", 3, true)).rejects.toThrow("todavía no ha leído nada");
+  expect(fetch).not.toHaveBeenCalled();
+
+  await db.pages.add({ id: "p1", notebook_id: "class", position: 1, background: "blank", text: "Fracciones parciales" });
+  await db.reviews.bulkAdd([{ id: "r1", notebook_id: "class", created_at: 1 }, { id: "other", notebook_id: "x", created_at: 1 }] as never);
+  const started = await startExam(config, "class", 3, true, "a".repeat(32));
+  const sent = JSON.parse(fetch.mock.calls[0][1].body as string);
+  expect(sent).toMatchObject({ check_ids: ["r1"], notes: ["Fracciones parciales"], subject: "ed", request_id: "a".repeat(32), exam: true });
+  expect((await db.notebooks.get(started.notebookId))!.title).toBe("Repaso");
+  await db.reviews.clear();
 });
