@@ -65,12 +65,12 @@ Libreta inteligente para iPad que revisa, corrige y explica desarrollos de ingen
 
 **Fuera (no implementar):**
 - App nativa reescrita. (Desde 2026-11-13 se permite un **envoltorio** nativo de la misma PWA, como complemento y no como reemplazo, para recibir el doble toque del Apple Pencil: ver `docs/app-nativa.md`.)
-- Sincronización multiplataforma o multi-dispositivo.
+- ~~Sincronización multiplataforma o multi-dispositivo.~~ Dentro desde 2026-12-24, a petición del usuario ([ADR 0016](decisions/0016-varios-dispositivos.md)).
 - Cuentas o multiusuario, y colaboración.
 - Revisión en vivo trazo por trazo.
 - Verificación simbólica de diagramas (circuitos, bloques, DCL, Bode, escalera). El modelo **sí debe leerlos y revisarlos** (convenciones, signos, modelado), pero su juicio queda como `no verificable`.
 - Grabación de audio.
-- Importar PDFs.
+- ~~Importar PDFs.~~ Dentro desde 2026-12-24, junto con celdas de Python, mapa de temas, dos hojas a la vez y examen de los apuntes ([ADR 0017](decisions/0017-estudio.md)).
 
 ## 4. Stack y restricciones
 
@@ -109,7 +109,7 @@ iPad (PWA)                                   Backend (FastAPI)
                                             └───────────────────────────────┘
 ```
 
-- **Semestre en curso:** vive en IndexedDB en el iPad para que escribir sea rápido. Se sube al servidor automáticamente en segundo plano (solo subida, sin resolución de conflictos, porque solo hay un dispositivo).
+- **Semestre en curso:** vive en IndexedDB en el iPad para que escribir sea rápido. Se sube al servidor automáticamente en segundo plano (hasta el 2026-12-24, solo subida; desde entonces se mezcla con lo escrito en otros equipos: ADR 0016).
 - **Fuente de verdad a largo plazo:** el servidor. Safari puede borrar almacenamiento local y el iPad tiene espacio limitado, así que el iPad no se trata como almacén permanente.
   - Pedir `navigator.storage.persist()` al iniciar la app.
   - Al archivar un semestre, sus cuadernos salen del iPad y se descargan bajo demanda (solo lectura por defecto).

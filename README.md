@@ -6,7 +6,7 @@ Antes se llamaba «Paso»: ese nombre sigue en la dirección publicada, en el re
 
 El spec completo está en [docs/SPEC.md](docs/SPEC.md). Las decisiones de diseño, en [docs/decisions/](docs/decisions/).
 
-**Estado:** todas las fases del spec están construidas y el backend está en un servidor. Falta probarlo en el iPad con el modelo real y medirlo; ver [Qué falta](#qué-falta).
+**Estado:** todas las fases del spec están construidas, y también lo pedido el 2026-12-24 (varios equipos, dos hojas, importar PDF, Python, mapa). El backend está en un servidor. Falta probarlo en el iPad con el modelo real y medirlo; ver [Qué falta](#qué-falta).
 
 - **La libreta** (`frontend/`): PWA para iPad que funciona sin conexión. Ver [ADR 0006](docs/decisions/0006-fase1-frontend.md).
 - **El revisor** (`backend/`): transcribe y verifica un desarrollo. Se usa desde la libreta por HTTP ([ADR 0007](docs/decisions/0007-fase2-api.md)) o con dos comandos de terminal ([ADR 0001](docs/decisions/0001-fase0-scope.md)).
@@ -37,7 +37,7 @@ El iPad exige HTTPS para instalar la app y trabajar sin conexión, así que se p
 3. En el iPad, abre la dirección en Safari → Compartir → **Agregar a inicio**.
 4. Ábrela desde el ícono con internet una vez; después funciona en modo avión.
 
-Solo se suben los archivos de la app. **Las notas nunca salen del iPad**: viven en el almacenamiento de Safari para esa dirección. Por eso la dirección no debe cambiar: en otra dirección la app empieza vacía.
+Aquí solo se publican los archivos de la app, nunca tus notas: viven en el almacenamiento de Safari para esa dirección, con copia en tu servidor. Por eso la dirección no debe cambiar: en otra dirección la app empieza vacía.
 
 Tras publicar una versión nueva, el iPad la descarga al abrir la app con internet y la usa a partir de la siguiente vez que la abras (ciérrala del todo desde el selector de apps).
 
@@ -54,11 +54,43 @@ Estos gestos están probados en computadora, **todavía no en el iPad**.
 
 ### Respaldo de las notas
 
-En un cuaderno, botón **⋯** → *Exportar…*: eliges qué páginas van al PDF, o sacas el cuaderno completo como JSON (respaldo). Se abre la hoja de compartir de iOS; desde ahí se guarda en Archivos o Nextcloud. El formato del JSON está en [docs/stroke-format.md](docs/stroke-format.md).
+Con el servidor configurado, los cuadernos se copian solos ([guía](docs/despliegue.md)); la línea bajo el título de la biblioteca dice si falta alguno.
 
-Para **restaurar** un respaldo: en la biblioteca, dentro de la materia, toca *Importar cuaderno desde un respaldo (.json)…* y elige el archivo. Entra como un cuaderno nuevo; nunca pisa uno existente.
+Para una copia a mano: en un cuaderno, **⋯** → *Exportar…*. Eliges qué páginas salen, como **PDF**, **PNG** o **SVG** (estos dos, un archivo por página), o sacas el cuaderno completo como JSON (respaldo). Se abre la hoja de compartir de iOS; desde ahí se guarda en Archivos o Nextcloud. El formato del JSON está en [docs/stroke-format.md](docs/stroke-format.md).
 
-Mientras no exista el respaldo automático al servidor (Fase 5), **exportar es la única copia fuera del iPad**. Instalada en la pantalla de inicio, la app no sufre el borrado a los 7 días que Safari aplica a las páginas web; el riesgo que queda es que iOS reclame espacio si el iPad se llena (según la documentación de WebKit, consultada vía buscador el 2026-11-13). Por eso el respaldo sigue importando.
+Para **restaurar** un respaldo: en la biblioteca, dentro de la materia, toca *Importar apuntes (PDF, fotos) o un respaldo (.json)…* y elige el archivo. Entra como un cuaderno nuevo; nunca pisa uno existente.
+
+Instalada en la pantalla de inicio, la app no sufre el borrado a los 7 días que Safari aplica a las páginas web; el riesgo que queda es que iOS reclame espacio si el iPad se llena (según la documentación de WebKit, consultada vía buscador el 2026-11-13). Por eso el respaldo sigue importando.
+
+### En varios equipos
+
+Abre la misma dirección en la computadora (Chrome, Edge o Safari) y pon la misma dirección del servidor y el mismo token en **⋯ → Ajustes de revisión…**. Tus cuadernos aparecen como «En el servidor» y se descargan al abrirlos.
+
+- Lo que escribes en un equipo llega al otro en unos segundos, si los dos tienen la app abierta y conexión. Sin conexión se sigue escribiendo; al volver, se juntan los cambios de los dos.
+- **Borrar un cuaderno en un equipo no lo borra en los demás.** Es a propósito.
+- Cambiar el nombre de un cuaderno viaja; el de una materia o un semestre, no.
+
+### Dos hojas y pestañas
+
+**⋯ → Ver dos hojas a la vez**. La línea azul marca la mitad en uso: ahí se abre la pestaña que toques. Con **+** abres otro cuaderno. Pueden ser dos páginas del mismo cuaderno: lo que escribes en una se ve en la otra.
+
+### Traer notas de otra app
+
+Expórtalas a **PDF** desde GoodNotes, Notability, OneNote o Samsung Notes e impórtalo dentro de la materia, o en un cuaderno con **⋯ → Agregar PDF o imágenes aquí…**. Llegan como hojas para escribir encima. La tinta vieja no se puede editar trazo por trazo: los archivos propios de esas apps son cerrados. Máximo 300 páginas por PDF.
+
+### Celdas de Python
+
+**⋯ → Agregar celda de Python**. Escribe código y toca **Ejecutar** (o Shift + Enter). Las celdas de un cuaderno comparten variables; el resultado y las gráficas de matplotlib quedan guardados bajo el código. Se mueve arrastrando su encabezado y se ensancha desde el borde derecho.
+
+La primera ejecución necesita internet para bajar Python (unos 13 MB), y la primera vez que importes `numpy`, `matplotlib`, `scipy` o `sympy`, también. Después funciona sin conexión.
+
+### Mapa
+
+En la biblioteca, **Mapa** une los temas con las hojas que los tratan. Se arma solo con lo que la app ya leyó: tus revisiones y el texto de los PDF importados. Desde una hoja: **⋯ → Hojas relacionadas**. Es gratis y funciona sin conexión.
+
+### Examen de tus apuntes
+
+En la biblioteca, **⋯** de un cuaderno → **Examen de estos apuntes…**. Escribe ejercicios sobre lo que cubre ese cuaderno (lo revisado y el texto de los PDF importados). Se resuelven y se revisan como en [Repasar](#repasar). Cuesta unos centavos.
 
 ### App nativa (opcional)
 
@@ -325,7 +357,7 @@ Rodea con el lazo una ecuación de la forma `y = f(x)` (o `f(t)`, o solo la expr
 En la biblioteca, **Buscar** encuentra una revisión por lo que dice: lo que se leyó de tu desarrollo, la pista, la explicación, la solución o el chat. Escribe una o varias palabras (deben aparecer todas; los acentos dan igual) y toca el resultado para abrir el cuaderno en esa página con la revisión abierta.
 
 - Solo busca en lo que ya revisaste: la tinta sin revisar no tiene texto.
-- Necesita conexión, y no cuesta.
+- También busca en el texto de los PDF que importaste. Eso funciona sin conexión; lo de las revisiones la necesita. No cuesta.
 
 ### Exportar una revisión a LaTeX
 

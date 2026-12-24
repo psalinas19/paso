@@ -13,7 +13,7 @@ Fase 5 del SPEC (§10) y lo que el §5 daba por hecho y no existía: que el serv
 
 **El servidor guarda cada cuaderno como el `.paso.json` que la app ya exporta.** No se inventó un formato: una copia se puede abrir a mano, importar en otra instalación o leer con otro programa (SPEC §12.1). La tabla `NotebookBackup` es solo su ficha para listarlos.
 
-**Solo subida, sin mezclar.** Hay un dispositivo (SPEC §3); la última subida es el cuaderno. No hay resolución de conflictos que mantener.
+**Solo subida, sin mezclar** (sustituido por el [ADR 0016](0016-varios-dispositivos.md)). Hay un dispositivo (SPEC §3); la última subida es el cuaderno. No hay resolución de conflictos que mantener.
 
 **Dos redes contra una subida mala:** la versión anterior queda junto a la nueva (`.prev`), y el respaldo diario guarda las más viejas.
 

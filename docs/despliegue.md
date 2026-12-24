@@ -188,7 +188,7 @@ Desde ese momento los cuadernos empiezan a subirse solos. En la biblioteca, la l
 ## Los respaldos, en corto
 
 - **Cuándo:** una vez al día, solos. También puedes pedir uno: `respaldo create` dentro del servidor (con Fly, `fly ssh console -C "respaldo create"`).
-- **Qué llevan:** la base de datos, las imágenes de las revisiones y la copia de cada cuaderno. Son `.tar.gz` normales: se abren sin esta app.
+- **Qué llevan:** la base de datos, las imágenes de las revisiones y la copia de cada cuaderno. Son `.tar.gz` normales: se abren sin esta app. Las imágenes de los PDF que importaste van aparte, una sola vez, en la carpeta `assets` junto a los respaldos (aquí y en R2): no la borres. `respaldo fetch` y `respaldo restore` la traen solos.
 - **Cuánto se guarda:** todos los de 14 días, luego uno por semana durante 8 semanas, luego uno por mes durante un año. Se cambia con `BACKUP_KEEP_DAYS`, `BACKUP_KEEP_WEEKS` y `BACKUP_KEEP_MONTHS`.
 - **Ver cuáles hay:** `respaldo list`.
 
