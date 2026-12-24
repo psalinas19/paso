@@ -63,6 +63,22 @@ class VerificationStatus(StrEnum):
     UNVERIFIABLE = "unverifiable"
 
 
+class StepBox(BaseModel):
+    """Where a step is in the image, in proportions of it (0 to 1). Roughly: the
+    notebook snaps it to the strokes that fall inside."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    x0: float
+    y0: float
+    x1: float
+    y1: float
+
+    @property
+    def is_sound(self) -> bool:
+        return 0 <= self.x0 < self.x1 <= 1 and 0 <= self.y0 < self.y1 <= 1
+
+
 class Step(BaseModel):
     """One transcribed step of a handwritten development."""
 
@@ -85,6 +101,8 @@ class Step(BaseModel):
         "it illegible instead of inventing content (SPEC 6.2).",
     )
     notes: str | None = None
+    #: Only when positions were asked for (RECOGNITION_POSITIONS) and the model gave one.
+    box: StepBox | None = None
 
     @field_validator("derives_from")
     @classmethod

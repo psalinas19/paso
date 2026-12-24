@@ -148,6 +148,8 @@ class CaseScore(BaseModel):
 
     unverifiable_steps: int = 0
     scoreable_steps: int = 0
+    #: Steps the model said where they are; only in a run with --positions.
+    positioned_steps: int = 0
 
     cost_usd: float = 0.0
     latency_ms: int = 0

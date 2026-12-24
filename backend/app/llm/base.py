@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import hashlib
 from collections.abc import Iterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Protocol, runtime_checkable
 
@@ -53,6 +53,15 @@ class PromptSpec:
     text: str
     version: str
     path: str | None = None
+    #: Recognition only: the prompt also asks where each step is.
+    positions: bool = False
+
+    def extended(self, path: Path) -> PromptSpec:
+        """This prompt with another file after it. A version of its own, so a
+        run with the extension is never confused with one without it."""
+        extra = path.read_text(encoding="utf-8")
+        raw = f"{self.version}|{extra}".encode()
+        return replace(self, text=self.text + extra, version=hashlib.sha256(raw).hexdigest()[:12])
 
     @classmethod
     def from_file(cls, path: Path, **substitutions: str) -> PromptSpec:

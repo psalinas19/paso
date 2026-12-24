@@ -6,6 +6,7 @@ wraps this in POST /api/recognize without changing it (ADR 0001).
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 
 from app.config import PROMPTS_DIR, Settings, get_settings
@@ -17,6 +18,9 @@ from app.schemas import RecognitionResult, Step, StepRelation
 from app.subjects.loader import SubjectConfig
 
 RECOGNIZE_PROMPT = PROMPTS_DIR / "recognize.system.md"
+#: Added after it when positions are asked for. Apart, so that with the switch
+#: off the prompt -- and what was measured with it -- is exactly the same.
+POSITIONS_PROMPT = PROMPTS_DIR / "recognize.positions.md"
 
 INSTRUCTION = (
     "Transcribe el desarrollo de esta imagen paso por paso, siguiendo exactamente "
@@ -92,6 +96,8 @@ def recognize(
 
     image = prepare_image(image_path, settings.max_image_edge)
     prompt = build_prompt(subject)
+    if settings.recognition_positions:
+        prompt = replace(prompt.extended(POSITIONS_PROMPT), positions=True)
     key = cache.cache_key(image.sha256, prompt.version, provider.model, subject.slug)
 
     if use_cache or cache_only:

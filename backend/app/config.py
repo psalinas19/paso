@@ -43,6 +43,10 @@ class Settings(BaseSettings):
     verify_timeout_seconds: float = Field(default=10.0, gt=0)
     monthly_budget_usd: float = Field(default=20.0, ge=0)
     recognition_cache_enabled: bool = True
+    #: Also ask where each step is in the image, to place the marks when the
+    #: ink alone cannot tell (2c, stage 2). Off until `app.eval --positions`
+    #: shows that reading does not get worse (SPEC 12.4).
+    recognition_positions: bool = False
 
     # --- HTTP API (phase 2) ---
     #: Shared secret the notebook sends as "Authorization: Bearer ...". Empty

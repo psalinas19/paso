@@ -1,6 +1,6 @@
 # Plan de la entrega 2c: marcas sobre la hoja
 
-**Fecha:** 2026-11-13 · **Estado:** aprobado el 2026-11-13. **Etapa 1 construida** (probada en navegador de escritorio con el backend simulado, falta el iPad). Etapa 2 sin empezar: espera el banco de pruebas.
+**Fecha:** 2026-11-13 · **Estado:** aprobado el 2026-11-13. **Etapa 1 construida** (probada en navegador de escritorio con el backend simulado, falta el iPad). **Etapa 2 construida y apagada** (2026-12-24): falta medirla con el banco de pruebas antes de activarla.
 
 **Decisiones tomadas:** opción C en dos etapas; una marca se toca con el dedo o con el lápiz; insignia única cuando no se sabe dónde va cada paso; las marcas no salen en el PDF. La etapa 1 empieza después de la primera prueba en el iPad de lo ya construido; la etapa 2, cuando exista la línea base del banco de pruebas.
 
@@ -96,3 +96,11 @@ Se puede construir y probar ya, sin gastar y sin banco de pruebas.
 4. **¿Insignia única cuando no se sabe dónde va cada paso?** La alternativa, repartir las marcas «a ojo», arriesga un ✕ en el renglón equivocado y no la recomiendo.
 5. **¿Las marcas salen en el PDF?** Propongo que no.
 6. **Para la etapa 2 hace falta el banco de pruebas:** unas 10 revisiones tuyas convertidas con `app.case` y confirmadas. ¿Cuándo podrías hacerlas?
+
+## Cómo quedó la etapa 2 (2026-12-24)
+
+- `RECOGNITION_POSITIONS`, apagado de fábrica. Apagado, el prompt de lectura y su versión son **idénticos** a los de antes: lo medido sigue siendo comparable.
+- Encendido, el prompt lleva un anexo (`recognize.positions.md`) y tiene su propia versión. Cada paso trae un recuadro en proporciones de la imagen, o `null`.
+- La libreta usa primero la geometría de la tinta (etapa 1). Solo si no alcanza, ajusta los recuadros a los trazos (`placeByBoxes`). Si más del 20 % de la tinta queda fuera, o un recuadro parte un renglón, no coloca nada: una insignia.
+- `app.eval --positions` mide la lectura con el anexo y dibuja los recuadros para revisarlos a ojo.
+- **Diferencia con el plan:** los casos no guardan los trazos. Que el recuadro caiga en su renglón se juzga mirando la imagen.

@@ -15,7 +15,9 @@ import json
 import re
 import shutil
 from dataclasses import dataclass, field
+from html import escape
 from pathlib import Path
+from urllib.parse import quote
 
 import yaml
 from pydantic import ValidationError
@@ -134,6 +136,84 @@ def write_draft(
         encoding="utf-8",
     )
     return directory
+
+
+PAGE_NAME = "revisar.html"
+_VERDICTS = {
+    VerificationStatus.CORRECT: "correcto",
+    VerificationStatus.ERROR: "con error",
+    VerificationStatus.UNVERIFIABLE: "no comprobable",
+}
+
+
+def write_review_page(cases_dir: Path, case_ids: list[str]) -> Path:
+    """One page with each draft's photo beside what was read, to compare by eye.
+
+    Everything that came from handwriting or from the model is escaped. Without
+    a connection the formulas show as LaTeX source, which can still be compared.
+    """
+    parts = []
+    for case_id in case_ids:
+        directory = cases_dir / case_id
+        truth = CaseTruth.model_validate_json((directory / DRAFT_NAME).read_text(encoding="utf-8"))
+        meta = CaseMeta.model_validate(
+            yaml.safe_load((directory / "meta.yaml").read_text(encoding="utf-8"))
+        )
+        image = next(name for name in IMAGE_NAMES if (directory / name).is_file())
+        rows = []
+        for step in truth.steps:
+            unfinished = step.seeded_error is not None and step.seeded_error.type == FILL_IN
+            said = _VERDICTS[step.expected_status]
+            if unfinished:
+                said += " — FALTA el tipo de error"
+            elif step.seeded_error:
+                said += f" ({escape(step.seeded_error.type)})"
+            rows.append(
+                f'<li class="{step.expected_status.value}{" falta" if unfinished else ""}">'
+                f'<div class="tex">{escape(step.latex)}</div>'
+                f"<small>{escape(step.id)} · {said} · <code>{escape(step.sympy or '—')}</code>"
+                "</small></li>"
+            )
+        parts.append(
+            f"<section><h2>{escape(case_id)}</h2><p>{escape(meta.notes)}</p>"
+            f'<div class="par"><img src="{quote(case_id)}/{image}" alt="Foto de {escape(case_id)}">'
+            f"<ol>{''.join(rows)}</ol></div>"
+            f"<p>Para corregir: <code>{escape(str(directory / DRAFT_NAME))}</code></p></section>"
+        )
+    page = cases_dir / PAGE_NAME
+    page.write_text(_PAGE.replace("{{casos}}", "\n".join(parts)), encoding="utf-8")
+    return page
+
+
+_PAGE = """<!doctype html>
+<html lang="es"><head><meta charset="utf-8"><title>Casos por revisar</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<style>
+body{font:16px system-ui;margin:0 auto;max-width:1200px;padding:24px}
+body{color:#1f2a44;background:#f4f5f8}
+section{background:#fff;border-radius:12px;padding:16px 20px;margin:0 0 24px}
+.par{display:grid;grid-template-columns:1fr 1fr;gap:20px;align-items:start}
+img{max-width:100%;border:1px solid #dfe3ec;border-radius:8px}
+ol{margin:0;padding:0;list-style:none}
+li{padding:8px 12px;border-left:4px solid #98a2b3;margin-bottom:8px;overflow-x:auto}
+li.correct{border-color:#16803c}li.error{border-color:#b42318}li.falta{background:#fff4e5}
+small{color:#475467}code{font-size:13px;overflow-wrap:anywhere}
+@media(max-width:800px){.par{grid-template-columns:1fr}}
+</style></head><body>
+<h1>Casos por revisar</h1>
+<p>¿Lo de la derecha dice <strong>exactamente</strong> lo que está escrito en la foto? No importa si
+el desarrollo está bien o mal: importa que se haya leído bien.</p>
+{{casos}}
+<script>
+addEventListener("load", () => {
+  if (!window.katex) return;
+  for (const box of document.querySelectorAll(".tex"))
+    katex.render(box.textContent, box, { throwOnError: false, displayMode: true });
+});
+</script></body></html>
+"""
 
 
 @dataclass

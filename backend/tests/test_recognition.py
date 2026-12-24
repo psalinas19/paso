@@ -184,3 +184,52 @@ def test_cache_only_refuses_instead_of_paying(photo, ed, settings, tmp_path, mon
     with pytest.raises(LookupError, match="--no-llm|caché"):
         recognize(photo, ed, provider, settings=settings, cache_only=True)
     assert provider.calls == 0
+
+
+def test_positions_are_a_prompt_of_their_own_and_off_by_default(photo, ed, settings):
+    """What was measured without them must stay comparable: same text, same version."""
+    asked = []
+
+    class Provider(FakeProvider):
+        def extract_steps(self, image, system_prompt, instruction):
+            asked.append(system_prompt)
+            return super().extract_steps(image, system_prompt, instruction)
+
+    provider = Provider([mkstep("s1", "Eq(x, 1)", K.EQUATION, R.GIVEN)])
+    recognize(photo, ed, provider, settings=settings)
+    on = settings.model_copy(update={"recognition_positions": True})
+    recognize(photo, ed, provider, settings=on)
+
+    plain, positioned = asked
+    assert (plain.text, plain.version) == (build_prompt(ed).text, build_prompt(ed).version)
+    assert not plain.positions and "`box`" not in plain.text
+    assert positioned.positions and positioned.text.startswith(plain.text)
+    assert "`box: null`" in positioned.text and positioned.version != plain.version
+
+
+def test_a_box_that_is_not_one_is_dropped_without_losing_the_step():
+    from app.llm.schema import BoxPayload, PositionedStep
+
+    def read(box):
+        return PositionedStep(
+            id="s1",
+            latex="x = 1",
+            sympy="Eq(x, 1)",
+            kind="equation",
+            relation="given",
+            derives_from=[],
+            confidence=0.9,
+            legible=True,
+            notes=None,
+            box=box,
+        ).to_step()
+
+    good = read(BoxPayload(x0=0.1, y0=0.2, x1=0.9, y1=0.3))
+    assert good.box is not None and good.box.y1 == 0.3
+    for bad in (
+        None,
+        BoxPayload(x0=0.9, y0=0.2, x1=0.1, y1=0.3),
+        BoxPayload(x0=0, y0=0, x1=80, y1=9),
+    ):
+        step = read(bad)
+        assert step.box is None and step.latex == "x = 1"

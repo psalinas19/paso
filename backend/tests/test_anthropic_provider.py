@@ -251,3 +251,18 @@ def test_an_attached_selection_travels_with_its_own_question():
         ["image", "text"],
     ]
     assert sent[0]["content"][0] != sent[2]["content"][0]
+
+
+def test_positions_are_asked_for_with_their_own_schema():
+    from dataclasses import replace
+
+    from app.llm.schema import PositionedPayload, RecognitionPayload
+
+    image = PreparedImage(data=b"png", media_type="image/png", width=1, height=1)
+    provider, messages = provider_with(PositionedPayload(steps=[]))
+    provider.extract_steps(image, replace(PROMPT, positions=True), "read")
+    assert messages.request["output_format"] is PositionedPayload
+
+    provider, messages = provider_with(RecognitionPayload(steps=[]))
+    provider.extract_steps(image, PROMPT, "read")
+    assert messages.request["output_format"] is RecognitionPayload

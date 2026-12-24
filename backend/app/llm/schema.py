@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.schemas import Step, StepKind, StepRelation
+from app.schemas import Step, StepBox, StepKind, StepRelation
 
 
 class RecognizedStep(BaseModel):
@@ -57,6 +57,37 @@ class RecognitionPayload(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     steps: list[RecognizedStep] = Field(
+        description="Every step visible in the image, in reading order. Never invent "
+        "a step that is not there."
+    )
+
+
+class BoxPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    x0: float = Field(description="Left edge, 0 to 1 across the image.")
+    y0: float = Field(description="Top edge, 0 to 1 down the image.")
+    x1: float = Field(description="Right edge.")
+    y1: float = Field(description="Bottom edge.")
+
+
+class PositionedStep(RecognizedStep):
+    """A transcribed step that also says where it is (2c, stage 2)."""
+
+    box: BoxPayload | None = Field(
+        description="The part of the image this step takes up, or null if you are not sure."
+    )
+
+    def to_step(self) -> Step:
+        box = StepBox(**self.box.model_dump()) if self.box else None
+        # A box that is not one says nothing about where the step is.
+        return super().to_step().model_copy(update={"box": box if box and box.is_sound else None})
+
+
+class PositionedPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    steps: list[PositionedStep] = Field(
         description="Every step visible in the image, in reading order. Never invent "
         "a step that is not there."
     )

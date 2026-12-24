@@ -3,6 +3,7 @@
     python -m app.eval              # full run, uses the recognition cache
     python -m app.eval --no-llm     # cache only, costs nothing
     python -m app.eval --case ed-01 # one case
+    python -m app.eval --positions  # also asking where each step is; compare with a run without
 
 Results are written to eval/results/<timestamp>.json plus a Markdown summary,
 and both are committed: they are the record that makes SPEC 12.4 enforceable
@@ -17,6 +18,7 @@ import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
+from PIL import Image, ImageDraw
 from rich.console import Console
 from rich.table import Table
 
@@ -26,6 +28,7 @@ from app.evaluation.cases import EvalCase, MalformedCaseError, load_cases, pendi
 from app.evaluation.scoring import CaseScore, EvalSummary, score_case, summarise
 from app.llm.base import LLMProvider, ProviderError
 from app.recognition.service import recognize
+from app.schemas import Step
 from app.subjects.loader import SubjectNotFoundError, load_subject
 from app.verification.runner import verify
 
@@ -56,6 +59,7 @@ def run_case(
     settings,  # noqa: ANN001
     cache_only: bool,
     use_cache: bool,
+    picture_dir: Path | None = None,
 ) -> CaseScore | None:
     subject = load_subject(case.meta.subject)
 
@@ -72,12 +76,35 @@ def run_case(
     )
 
     score = score_case(case, recognition.steps, verification, subject)
+    score.positioned_steps = sum(1 for step in recognition.steps if step.box)
+    if picture_dir is not None:
+        draw_boxes(case.image_path, recognition.steps, picture_dir / f"{case.id}.png")
     score.warnings = list(recognition.warnings)
     if recognition.usage:
         score.cost_usd = 0.0 if recognition.usage.cache_hit else recognition.usage.cost_usd
         score.latency_ms = recognition.usage.latency_ms
         score.cache_hit = recognition.usage.cache_hit
     return score
+
+
+def draw_boxes(image_path: Path, steps: list[Step], target: Path) -> None:
+    """The case's image with the box the model gave each step, to judge by eye:
+    whether a box sits on the right line is not something the truth records."""
+    image = Image.open(image_path).convert("RGB")
+    draw = ImageDraw.Draw(image)
+    colours = ("#1d4ed8", "#b42318", "#16803c", "#b54708")
+    for index, step in enumerate(steps):
+        if step.box is None:
+            continue
+        corners = [
+            (step.box.x0 * image.width, step.box.y0 * image.height),
+            (step.box.x1 * image.width, step.box.y1 * image.height),
+        ]
+        colour = colours[index % len(colours)]
+        draw.rectangle(corners, outline=colour, width=3)
+        draw.text((corners[0][0] + 5, corners[0][1] + 3), step.id, fill=colour, font_size=20)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    image.save(target)
 
 
 def render(console: Console, scores: list[CaseScore], summary: EvalSummary) -> None:
@@ -175,7 +202,11 @@ def render(console: Console, scores: list[CaseScore], summary: EvalSummary) -> N
 
 
 def write_results(
-    scores: list[CaseScore], summary: EvalSummary, model: str, results_dir: Path
+    scores: list[CaseScore],
+    summary: EvalSummary,
+    model: str,
+    results_dir: Path,
+    positions: bool = False,
 ) -> Path:
     results_dir.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
@@ -183,6 +214,7 @@ def write_results(
     payload = {
         "timestamp": stamp,
         "model": model,
+        "positions": positions,
         "summary": {
             **summary.model_dump(mode="json"),
             "transcription_accuracy": summary.transcription_accuracy,
@@ -199,7 +231,8 @@ def write_results(
     lines = [
         f"# Eval {stamp}",
         "",
-        f"Modelo: `{model}` · {summary.cases} casos · {summary.truth_steps} pasos",
+        f"Modelo: `{model}` · {summary.cases} casos · {summary.truth_steps} pasos"
+        + (" · **pidiendo la posición de cada paso**" if positions else ""),
         "",
         "| Métrica | Resultado | Objetivo |",
         "|---|---|---|",
@@ -227,6 +260,12 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Usa solo la caché de reconocimiento. No cuesta nada.",
     )
+    parser.add_argument(
+        "--positions",
+        action="store_true",
+        help="Pide además dónde está cada paso y dibuja los recuadros. Compara con una "
+        "corrida sin esta opción antes de activar RECOGNITION_POSITIONS.",
+    )
     parser.add_argument("--case", help="Corre un solo caso por id.")
     parser.add_argument("--cases-dir", type=Path, default=None, help="Banco alternativo de casos.")
     return parser
@@ -235,7 +274,8 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     console = Console()
-    settings = get_settings()
+    settings = get_settings().model_copy(update={"recognition_positions": args.positions})
+    pictures = EVAL_RESULTS_DIR / "posiciones" if args.positions else None
 
     try:
         cases = load_cases(args.cases_dir)
@@ -275,7 +315,14 @@ def main(argv: list[str] | None = None) -> int:
     for case in cases:
         console.print(f"[dim]{case.id}...[/dim]")
         try:
-            score = run_case(case, provider, settings, cache_only=args.no_llm, use_cache=True)
+            score = run_case(
+                case,
+                provider,
+                settings,
+                cache_only=args.no_llm,
+                use_cache=True,
+                picture_dir=pictures,
+            )
         except (ProviderError, LookupError, SubjectNotFoundError, FileNotFoundError) as exc:
             console.print(f"  [red]{case.id}: {exc}[/red]")
             failed += 1
@@ -289,7 +336,16 @@ def main(argv: list[str] | None = None) -> int:
 
     summary = summarise(scores)
     render(console, scores, summary)
-    path = write_results(scores, summary, settings.anthropic_model, EVAL_RESULTS_DIR)
+    if pictures is not None:
+        found = sum(score.positioned_steps for score in scores)
+        console.print(
+            f"\nPosición: {found} pasos ubicados. Revisa que cada recuadro caiga sobre su "
+            f"renglón en {pictures}",
+            soft_wrap=True,
+        )
+    path = write_results(
+        scores, summary, settings.anthropic_model, EVAL_RESULTS_DIR, args.positions
+    )
     console.print(f"\n[dim]resultados en {path}[/dim]")
 
     if failed:

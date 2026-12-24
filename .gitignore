@@ -36,6 +36,13 @@ dist/
 # Reviews database and uploaded images: runtime data, backed up separately (phase 5).
 backend/data/
 
+# The test bank is photos of real handwriting and this repository is public: it
+# stays on the owner's computer (decided 2026-12-24). The scores are committed.
+backend/eval/cases/*
+!backend/eval/cases/.gitkeep
+backend/eval/results/posiciones/
+paso-*.tar.gz
+
 # Server backups made on a laptop, and the secrets of a server install.
 backend/backups/
 deploy/.env

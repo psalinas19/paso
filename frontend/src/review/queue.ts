@@ -5,7 +5,7 @@ import { boxOf, type Box } from "../strokes/geometry";
 import type { Stroke } from "../strokes/format";
 import { postCheck, type BackendConfig, type CheckResponse } from "./api";
 import { followExercise } from "../practice/rounds";
-import { placeSteps } from "./marks";
+import { placeByBoxes, placeSteps } from "./marks";
 import { practiceOf, timingOf } from "./merge";
 
 /** What was selected, wherever it comes from: the canvas just now, or the queue. */
@@ -26,7 +26,8 @@ export function toReview(result: CheckResponse, selection: Selection, seconds?: 
     box: selection.box,
     stroke_ids: inked.map((s) => s.id),
     // Only when every step can be told apart on the page; otherwise the review gets one badge.
-    step_strokes: placeSteps(result.recognition.steps.map((s) => s.id), inked),
+    // The ink alone when it is unambiguous; the model's approximate positions, if it gave any, when it is not.
+    step_strokes: placeSteps(result.recognition.steps.map((s) => s.id), inked) ?? placeByBoxes(result.recognition.steps, inked, selection.box),
     created_at: Date.now(),
     recognition: result.recognition,
     verification: result.verification,

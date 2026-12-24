@@ -237,3 +237,69 @@ def test_cases_come_out_of_a_backup_of_the_server(tmp_path, bank, monkeypatch, c
     assert not mine.data_dir.exists()
 
     assert case_cli.main(["--from", str(tmp_path / "none.tar.gz"), "list"]) == 2
+
+
+def test_every_review_becomes_a_draft_once_with_a_page_to_compare(
+    tmp_path, bank, monkeypatch, capsys
+):
+    mine = Settings(anthropic_api_key="x", app_token="t", data_dir=tmp_path / "data")
+    (mine.data_dir / "images").mkdir(parents=True)
+    migrate(mine.resolved_database_url)
+    nasty = steps("Eq(x, 3)")
+    nasty[2] = nasty[2].model_copy(update={"latex": "x = 3 <script>alert(1)</script>"})
+    readings = {
+        "a" * 32: steps(),
+        "b" * 32: nasty,
+        "c" * 32: [mkstep("s1", None, K.TEXT, R.GIVEN)],  # only words: nothing to measure
+    }
+    with Session(make_engine(mine.resolved_database_url)) as db:
+        for check_id, read in readings.items():
+            picture = mine.data_dir / "images" / f"{check_id}.png"
+            Image.new("RGB", (30, 20), "white").save(picture)
+            db.add(
+                Check(
+                    id=check_id,
+                    subject="general",
+                    image_path=str(picture),
+                    steps_json=RecognitionResult(
+                        subject="general", model="m", prompt_version="p", steps=read
+                    ).model_dump_json(),
+                    verification_json=run(load_subject("general"), read).model_dump_json(),
+                    model="m",
+                    prompt_version="p",
+                )
+            )
+        db.commit()
+    monkeypatch.setattr(case_cli, "get_settings", lambda: mine)
+    base = ["--cases-dir", str(bank)]
+
+    assert case_cli.main([*base, "drafts"]) == 0
+    assert "2 borradores nuevos" in capsys.readouterr().out
+    assert sorted(p.name for p in bank.iterdir()) == ["general-01", "general-02", "revisar.html"]
+    page = (bank / "revisar.html").read_text(encoding="utf-8")
+    assert "general-01/image.png" in page and "FALTA el tipo de error" in page
+    assert "<script>alert" not in page and "&lt;script&gt;alert" in page
+
+    # Again: nothing is drafted twice, and none of it counts until it is confirmed.
+    assert case_cli.main([*base, "drafts"]) == 0
+    assert "0 borradores nuevos" in capsys.readouterr().out
+    assert load_cases(bank) == []
+
+    # Several at once: the one with an unclassified mistake is refused, the other goes in.
+    assert case_cli.main([*base, "confirm", "general-01", "general-02"]) == 1
+    assert "1 caso(s) sin confirmar" in capsys.readouterr().out
+    assert len(load_cases(bank)) == 1
+
+
+def test_the_eval_draws_the_boxes_to_judge_them_by_eye(bank, image, tmp_path):
+    from app.eval import draw_boxes
+    from app.schemas import StepBox
+
+    read = steps()
+    read[1] = read[1].model_copy(update={"box": StepBox(x0=0.1, y0=0.2, x1=0.9, y1=0.8)})
+    target = tmp_path / "out" / "gen-01.png"
+    draw_boxes(image, read, target)
+
+    drawn = Image.open(target).convert("RGB")
+    assert drawn.getpixel((30, 24)) != (255, 255, 255)  # the corner of the box
+    assert drawn.getpixel((5, 5)) == (255, 255, 255)  # nothing for steps without one

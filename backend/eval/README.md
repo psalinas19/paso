@@ -1,6 +1,6 @@
 # Banco de pruebas
 
-Este es el activo que hace comparables las corridas entre semestres (SPEC 10, §12.4). Crece cada semestre con ejercicios de las materias nuevas. **Se versiona en git, imágenes incluidas.**
+Este es el activo que hace comparables las corridas entre semestres (SPEC 10, §12.4). Crece cada semestre con ejercicios de las materias nuevas. **Los casos no van a git** (son fotos de letra real y el repositorio es público, decisión del 2026-12-24): guarda una copia de `cases/` aparte. Los resultados sí se versionan.
 
 ## Desde una revisión hecha en la libreta (lo normal)
 
@@ -10,6 +10,8 @@ Lo que el modelo lee en producción es tinta de la app, así que los casos salen
 py -3.12 -m uv run python -m app.case list
 py -3.12 -m uv run python -m app.case new a1b2c3d4 --id ed-01 --topic variables-separables
 ```
+
+Lo más rápido es `app.case drafts`, que hace un borrador por revisión y una página para compararlos.
 
 Con el backend en un servidor, las revisiones están allá: `app.case --from <respaldo.tar.gz> list` las lee de uno de sus respaldos (pasos en el README principal).
 
@@ -128,6 +130,7 @@ Los `verifiable: false` se reportan aparte y **no cuentan en contra del verifica
 py -3.12 -m uv run python -m app.eval              # todo el banco
 py -3.12 -m uv run python -m app.eval --no-llm     # desde caché, sin costo
 py -3.12 -m uv run python -m app.eval --case ed-01 # un solo caso
+py -3.12 -m uv run python -m app.eval --positions  # pide además la posición de cada paso
 ```
 
 Los resultados van a `results/<timestamp>.json` y `.md`, y **se commitean**: son el historial que hace cumplible «si baja el porcentaje, no se cambia el modelo» (SPEC §12.4).

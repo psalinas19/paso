@@ -6,7 +6,8 @@
 // otherwise the review gets a single badge and no marks at all.
 import type { Review } from "../db";
 import type { Box } from "../strokes/geometry";
-import type { StepStatus } from "./api";
+import type { Step, StepStatus } from "./api";
+import { selectionFrame } from "./frame";
 
 export interface Inked {
   id: string;
@@ -67,6 +68,44 @@ export function placeSteps(stepIds: string[], strokes: Inked[]): Record<string, 
   const rows = groupRows(strokes);
   if (rows.length !== stepIds.length) return null;
   return Object.fromEntries(stepIds.map((id, i) => [id, rows[i].map((s) => s.id)]));
+}
+
+/** Below this share of the ink inside some box, the boxes do not describe this page. */
+const COVERED = 0.8;
+
+/**
+ * Which strokes are each step, from the boxes the model gave (2c, stage 2). The
+ * boxes are approximate and in proportions of the image; the strokes decide.
+ *
+ * A stroke belongs to the box its centre falls in, and to the nearest one when
+ * two claim it. A step without a box, or whose box holds no ink, is simply left
+ * out: it gets no mark. And when much of the ink is outside every box, or a box
+ * takes strokes from the middle of a line that another one also claims, the
+ * boxes are not to be trusted and the answer is null: one badge, no marks.
+ */
+export function placeByBoxes(steps: Pick<Step, "id" | "box">[], strokes: Inked[], selection: Box): Record<string, string[]> | null {
+  const frame = selectionFrame(selection);
+  const w = frame.width / frame.scale, h = frame.height / frame.scale;
+  const boxes = steps.flatMap(({ id, box }) =>
+    box ? [{ id, box: [frame.x + box.x0 * w, frame.y + box.y0 * h, frame.x + box.x1 * w, frame.y + box.y1 * h] as Box }] : [],
+  );
+  if (!boxes.length || !strokes.length) return null;
+  const owner = new Map<string, string>();
+  for (const stroke of strokes) {
+    const x = (stroke.box[0] + stroke.box[2]) / 2, y = (stroke.box[1] + stroke.box[3]) / 2;
+    const distance = (b: Box) => Math.abs(y - (b[1] + b[3]) / 2) / Math.max(1, b[3] - b[1]);
+    const [home] = boxes.filter(({ box: b }) => x >= b[0] && x <= b[2] && y >= b[1] && y <= b[3]).sort((a, b) => distance(a.box) - distance(b.box));
+    if (home) owner.set(stroke.id, home.id);
+  }
+  if (owner.size < COVERED * strokes.length) return null;
+  // Two steps on one line sit side by side. Interleaved, one box is on the wrong line.
+  for (const row of groupRows(strokes)) {
+    const runs = row.map((s) => owner.get(s.id)).filter((id, i, all) => id && id !== all[i - 1]);
+    if (new Set(runs).size !== runs.length) return null;
+  }
+  const placed: Record<string, string[]> = {};
+  for (const [stroke, id] of owner) (placed[id] ??= []).push(stroke);
+  return placed;
 }
 
 export type MarkTone = StepStatus | "stale";

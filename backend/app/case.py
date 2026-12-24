@@ -6,7 +6,7 @@
 
 With the API on a server, its reviews are read out of one of its backups:
 
-    python -m app.case --from paso-20261223-045931.tar.gz list
+    python -m app.case --from paso-20261223-045931.tar.gz drafts
 
 `new` copies the review's image and writes its transcription as
 truth.draft.json. The eval ignores the case until `confirm` promotes it.
@@ -30,9 +30,16 @@ from app.backup import DATABASE, BackupError, unpack
 from app.cli_common import STATUS_MARK
 from app.config import EVAL_CASES_DIR, get_settings
 from app.db import Check, ErrorEntry, current_steps, make_engine, migrate
-from app.evaluation.cases import DRAFT_NAME, IMAGE_NAMES, CaseMeta
-from app.evaluation.drafting import FILL_IN, DraftError, confirm_draft, review_draft, write_draft
-from app.schemas import RecognitionResult, VerificationResult, VerificationStatus
+from app.evaluation.cases import DRAFT_NAME, IMAGE_NAMES, CaseMeta, pending_cases
+from app.evaluation.drafting import (
+    FILL_IN,
+    DraftError,
+    confirm_draft,
+    review_draft,
+    write_draft,
+    write_review_page,
+)
+from app.schemas import RecognitionResult, Step, VerificationResult, VerificationStatus
 from app.subjects.loader import SubjectNotFoundError, load_subject
 
 
@@ -59,6 +66,13 @@ def build_parser() -> argparse.ArgumentParser:
     )
     show.add_argument("review", help="Id de la revisión, o sus primeros caracteres.")
 
+    drafts = commands.add_parser(
+        "drafts", help="Crea un borrador por cada revisión y una página para compararlos."
+    )
+    drafts.add_argument(
+        "--limit", type=int, default=15, help="Cuántas revisiones, de la más reciente (15)."
+    )
+
     new = commands.add_parser("new", help="Crea el borrador de un caso desde una revisión.")
     new.add_argument("review", help="Id de la revisión, o sus primeros caracteres.")
     new.add_argument("--id", required=True, dest="case_id", help="Id del caso: ed-01.")
@@ -66,7 +80,7 @@ def build_parser() -> argparse.ArgumentParser:
     new.add_argument("--source", default="", help="De dónde salió el ejercicio.")
 
     confirm = commands.add_parser("confirm", help="Revisa un borrador y lo mete al banco.")
-    confirm.add_argument("case_id", help="Id del caso.")
+    confirm.add_argument("case_ids", nargs="+", help="Id del caso, o varios.")
     return parser
 
 
@@ -135,18 +149,17 @@ def cmd_show(db: Session, args: argparse.Namespace) -> int:
     return 0
 
 
-def cmd_new(
-    console: Console, db: Session, args: argparse.Namespace, cases_dir: Path, images: Path
-) -> int:
-    check = _find(db, args.review)
+def _write(
+    db: Session, check: Check, case_id: str, cases_dir: Path, images: Path, **meta: str
+) -> tuple[Path, list[Step]]:
+    """Draft one case from a stored review."""
+    steps, corrected = current_steps(check)
     # The stored path is the one of the machine that made the review; elsewhere
     # only the file's name still means something.
     image = Path(check.image_path)
     if not image.is_file():
         image = images / PureWindowsPath(check.image_path).name
     saved = db.exec(select(ErrorEntry).where(ErrorEntry.check_id == check.id)).all()
-    confirmed = {e.step_id: (e.error_type, e.proved) for e in saved if e.error_type}
-    steps, corrected = current_steps(check)
     recognition = RecognitionResult.model_validate_json(check.steps_json)
     notes = (
         f"Borrador generado de la revisión {check.id[:8]} "
@@ -156,15 +169,68 @@ def cmd_new(
         notes += f" Pasos corregidos a mano en la app: {', '.join(corrected)}."
     directory = write_draft(
         cases_dir,
-        args.case_id,
+        case_id,
         subject=check.subject,
         image_path=image,
         steps=steps,
         verification=VerificationResult.model_validate_json(check.verification_json),
-        topic=args.topic,
-        source=args.source,
         notes=notes,
-        confirmed=confirmed,
+        confirmed={e.step_id: (e.error_type, e.proved) for e in saved if e.error_type},
+        **meta,
+    )
+    return directory, steps
+
+
+def cmd_drafts(
+    console: Console, db: Session, args: argparse.Namespace, cases_dir: Path, images: Path
+) -> int:
+    """One draft per review not in the bank yet, and a page to read them on."""
+    cases_dir.mkdir(parents=True, exist_ok=True)
+    existing = [p.read_text(encoding="utf-8") for p in cases_dir.glob("*/meta.yaml")]
+    checks = db.exec(select(Check).order_by(col(Check.created_at).desc())).all()
+    made = 0
+    for check in checks:
+        if made >= args.limit:
+            break
+        if any(f"revisión {check.id[:8]} " in meta for meta in existing):
+            continue
+        if not any(step.is_symbolic for step in current_steps(check)[0]):
+            continue  # nothing readable on it: nothing to measure
+        number = 1
+        while (cases_dir / f"{check.subject}-{number:02d}").exists():
+            number += 1
+        case_id = f"{check.subject}-{number:02d}"
+        try:
+            _write(db, check, case_id, cases_dir, images)
+        except DraftError as exc:
+            console.print(f"[yellow]{check.id[:8]}: {exc}[/yellow]")
+            continue
+        console.print(f"  {case_id}  de la revisión {check.id[:8]}", highlight=False)
+        made += 1
+    pending = pending_cases(cases_dir)
+    if not pending:
+        console.print("[yellow]No hay revisiones nuevas que convertir en casos.[/yellow]")
+        return 1
+    page = write_review_page(cases_dir, pending)
+    console.print(
+        f"\n[green]{made} borradores nuevos, {len(pending)} por revisar.[/green] "
+        "Aún [bold]no cuentan[/bold] en el banco.\n\n"
+        f"  1. Abre en el navegador: {page}\n"
+        "  2. Compara cada foto con lo que se leyó. Si algo no coincide, corrígelo en el\n"
+        "     archivo que dice la página, o borra la carpeta de ese caso.\n"
+        "  3. Confirma los que estén bien:\n\n"
+        f"     python -m app.case confirm {' '.join(pending)}",
+        soft_wrap=True,
+    )
+    return 0
+
+
+def cmd_new(
+    console: Console, db: Session, args: argparse.Namespace, cases_dir: Path, images: Path
+) -> int:
+    check = _find(db, args.review)
+    directory, steps = _write(
+        db, check, args.case_id, cases_dir, images, topic=args.topic, source=args.source
     )
     console.print(f"[green]Borrador creado en {directory}[/green]")
     picture = next(directory / name for name in IMAGE_NAMES if (directory / name).is_file())
@@ -187,10 +253,21 @@ def cmd_new(
 
 
 def cmd_confirm(console: Console, args: argparse.Namespace, cases_dir: Path) -> int:
-    directory = cases_dir / args.case_id
+    refused = 0
+    for case_id in args.case_ids:
+        if len(args.case_ids) > 1:
+            console.print(f"\n[bold]{case_id}[/bold]")
+        refused += _confirm(console, case_id, cases_dir)
+    if refused and len(args.case_ids) > 1:
+        console.print(f"\n[yellow]{refused} caso(s) sin confirmar; ver arriba por qué.[/yellow]")
+    return 1 if refused else 0
+
+
+def _confirm(console: Console, case_id: str, cases_dir: Path) -> int:
+    directory = cases_dir / case_id
     meta_path = directory / "meta.yaml"
     if not meta_path.is_file():
-        raise DraftError(f"No existe el caso '{args.case_id}' en {cases_dir}.")
+        raise DraftError(f"No existe el caso '{case_id}' en {cases_dir}.")
     meta = CaseMeta.model_validate(yaml.safe_load(meta_path.read_text(encoding="utf-8")))
     try:
         subject = load_subject(meta.subject)
@@ -222,8 +299,8 @@ def cmd_confirm(console: Console, args: argparse.Namespace, cases_dir: Path) -> 
 
     confirm_draft(directory)
     console.print(
-        f"[green]{args.case_id} ya es parte del banco de pruebas.[/green] "
-        "Agrégalo a git junto con su imagen."
+        f"[green]{case_id} ya es parte del banco de pruebas.[/green] "
+        "Se queda en esta computadora (no va a git): guarda una copia de la carpeta."
     )
     return 0
 
@@ -262,6 +339,8 @@ def main(argv: list[str] | None = None) -> int:
                 return cmd_list(console, db)
             if args.command == "show":
                 return cmd_show(db, args)
+            if args.command == "drafts":
+                return cmd_drafts(console, db, args, cases_dir, images)
             return cmd_new(console, db, args, cases_dir, images)
     except (DraftError, BackupError) as exc:
         console.print(f"[red]{exc}[/red]")

@@ -78,3 +78,7 @@ El certificado de Caddy y la opción B completa. (Fly.io se comprobó el 2026-11
 **Las imágenes se buscan también por su nombre:** la base guarda rutas completas, y al pasar de la laptop al servidor ya no existen.
 
 **Borrar un cuaderno en el iPad se lleva sus revisiones, cola, gráficas y repasos locales**; antes quedaban huérfanos. En el servidor no se borra nada, salvo con el botón *Borrar* de «Recuperar del servidor».
+
+**Una respuesta lenta mantiene viva la conexión** (`app/api/keepalive.py`). Fly cierra a los 60 s una conexión en silencio, y una solución cuidadosa puede tardar más: se cobraba y se perdía. A los 20 s se abre la respuesta y se mandan espacios, que JSON ignora; el estado real viaja dentro (`late_status`). El chat manda comentarios SSE. Se prefirió a encuestar por el resultado porque no agrega estado ni rutas.
+
+**Una revisión repetida no se paga dos veces.** La libreta manda su propio id con cada petición y lo conserva en la cola; si el servidor ya la hizo, la devuelve. Si aún la está haciendo, la segunda espera a la primera.

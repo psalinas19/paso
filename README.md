@@ -240,25 +240,19 @@ fly ssh console -C "respaldo create"
 fly ssh sftp get /data/backups/paso-AAAAMMDD-HHMMSS.tar.gz
 ```
 
-(También se puede descargar de R2 en el panel de Cloudflare.) Mira qué revisiones trae:
+(También se puede descargar de R2 en el panel de Cloudflare.) Convierte las revisiones en borradores:
 
 ```powershell
-py -3.12 -m uv run python -m app.case --from paso-AAAAMMDD-HHMMSS.tar.gz list
+py -3.12 -m uv run python -m app.case --from paso-AAAAMMDD-HHMMSS.tar.gz drafts
 ```
 
-Por cada una, crea un borrador con un id tuyo:
+Crea un borrador por revisión y una **página** (`backend\eval\cases\revisar.html`) con cada foto junto a lo que se leyó. Ábrela en el navegador y compara. Los borradores **no cuentan** hasta que los confirmas; el comando exacto te lo escribe al terminar:
 
 ```powershell
-py -3.12 -m uv run python -m app.case --from paso-AAAAMMDD-HHMMSS.tar.gz new a1b2c3d4 --id ed-01
+py -3.12 -m uv run python -m app.case confirm ed-01 ed-02 dinamica-01
 ```
 
-Te dice dónde quedó la imagen y qué se leyó: compáralos. El borrador **no cuenta** hasta que lo confirmas:
-
-```powershell
-py -3.12 -m uv run python -m app.case confirm ed-01
-```
-
-Con todos confirmados, la medición (llama al modelo real: unos centavos por caso):
+Luego la medición (llama al modelo real: unos centavos por caso):
 
 ```powershell
 py -3.12 -m uv run python -m app.eval
@@ -266,7 +260,21 @@ py -3.12 -m uv run python -m app.eval
 
 Sin `--from`, `app.case` lee las revisiones hechas contra el backend de esta computadora. Detalles en [backend/eval/README.md](backend/eval/README.md).
 
-**Ojo:** los casos llevan la foto de tu letra y el repositorio es público. No los agregues a git si traen tu nombre o algo que no quieras publicar.
+**Los casos se quedan en tu computadora:** llevan la foto de tu letra y el repositorio es público, así que git los ignora. Guarda una copia de `backend\eval\cases` en tu nube. Los resultados sí se guardan en el repositorio.
+
+### Marcas en más revisiones (cuando haya medición)
+
+Las marcas ✓ ✕ ⚠ van junto a cada renglón solo cuando la tinta basta para saber cuál es cuál. Si no, sale una sola insignia. El modelo puede ayudar diciendo dónde está cada paso, pero hay que comprobar que no lea peor por eso:
+
+```powershell
+py -3.12 -m uv run python -m app.eval --positions
+```
+
+Compara ese resultado con el de la corrida normal y mira los recuadros en `backend\eval\results\posiciones`. Si la exactitud **no baja** y los recuadros caen en su renglón, actívalo en el servidor:
+
+```powershell
+fly secrets set RECOGNITION_POSITIONS=true
+```
 
 ### Preguntarle al tutor
 
@@ -395,7 +403,7 @@ Todo lo del [SPEC](docs/SPEC.md) §10 está construido. Lo que falta no es códi
 2. **Probar en el iPad.** Casi todo lo de las fases 2 a 5 solo se ha probado en un navegador de escritorio: gestos, marcas sobre la hoja, la tarjeta de la gráfica con los dedos, el repaso, archivar un semestre.
 3. **Probar con el modelo real.** La corrección de un paso, la pista, la explicación, la solución, el chat y los ejercicios de repaso se construyeron con un modelo simulado. La lectura de la hoja sí se ha usado con el modelo real.
 4. **Medir.** El banco de pruebas (`backend/eval/cases/`) está vacío: no se sabe qué tan bien lee el modelo ni se puede ajustar un prompt (SPEC §12.4). Hacen falta unas 10 revisiones tuyas convertidas con `app.case` (ver «Llenar el banco de pruebas con tus revisiones») y una corrida de `app.eval`.
-5. **Segunda etapa de las marcas** ([plan](docs/plan-fase2c-marcas.md)): que el modelo diga dónde está cada paso. Espera a que exista la medición del punto 4.
+5. **Segunda etapa de las marcas** ([plan](docs/plan-fase2c-marcas.md)): construida y apagada. Se activa si la medición del punto 4 sale bien.
 6. **La app nativa** ([guía](docs/app-nativa.md)): compila en GitHub, pero nunca se ha instalado en un iPad; necesita una Mac.
 
 Qué se decidió y por qué está en [docs/decisions/](docs/decisions/), un archivo corto por decisión.

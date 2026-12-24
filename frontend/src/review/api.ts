@@ -14,6 +14,8 @@ export interface Step {
   confidence: number;
   legible: boolean;
   notes: string | null;
+  /** Roughly where it is in the image, in proportions of it. Only when the backend asks for positions. */
+  box?: { x0: number; y0: number; x1: number; y1: number } | null;
 }
 
 export interface StepVerification {

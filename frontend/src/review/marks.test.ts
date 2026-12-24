@@ -1,7 +1,8 @@
 import { expect, test } from "vitest";
 import type { Review } from "../db";
 import type { Step, StepStatus } from "./api";
-import { groupRows, markAnchor, markAt, marksFor, placeSteps, type Inked } from "./marks";
+import type { Box } from "../strokes/geometry";
+import { groupRows, markAnchor, markAt, marksFor, placeByBoxes, placeSteps, type Inked } from "./marks";
 
 const ink = (id: string, x0: number, y0: number, x1: number, y1: number): Inked => ({ id, box: [x0, y0, x1, y1] });
 const ids = (rows: Inked[][]) => rows.map((row) => row.map((s) => s.id));
@@ -94,4 +95,34 @@ test("a tap finds the nearest mark within reach", () => {
   expect(markAt(placed, 52, 51, 10)?.name).toBe("a");
   expect(markAt(placed, 64, 50, 10)?.name).toBe("b");
   expect(markAt(placed, 120, 50, 10)).toBeUndefined();
+});
+
+test("the model's approximate boxes place steps the ink alone cannot tell apart", () => {
+  // Three written lines read as two steps: the first one takes two lines.
+  const ink: Inked[] = [
+    { id: "a", box: [100, 100, 300, 112] }, { id: "b", box: [100, 130, 300, 142] },
+    { id: "c1", box: [100, 200, 190, 212] }, { id: "c2", box: [200, 200, 300, 212] },
+  ];
+  const selection: Box = [100, 100, 300, 212]; // the image adds 12 of margin on every side
+  const at = (top: number, bottom: number, x0 = 0, x1 = 1) => ({ x0, x1, y0: (top - 88) / 136, y1: (bottom - 88) / 136 });
+  const steps = [{ id: "s1", box: at(95, 146) }, { id: "s2", box: at(193, 218) }];
+
+  expect(placeSteps(["s1", "s2"], ink)).toBeNull();
+  expect(placeByBoxes(steps, ink, selection)).toEqual({ s1: ["a", "b"], s2: ["c1", "c2"] });
+  // Two steps written side by side on one line.
+  const beside = [steps[0], { id: "s2", box: at(193, 218, 0, 0.48) }, { id: "s3", box: at(193, 218, 0.5, 1) }];
+  expect(placeByBoxes(beside, ink, selection)).toEqual({ s1: ["a", "b"], s2: ["c1"], s3: ["c2"] });
+});
+
+test("boxes that do not fit the page place nothing: better one badge than a mark on the wrong line", () => {
+  const line = (id: string, y: number): Inked[] => [0, 1, 2, 3].map((i) => ({ id: `${id}${i}`, box: [100 + i * 50, y, 140 + i * 50, y + 12] }));
+  const ink = [...line("a", 100), ...line("b", 140)];
+  const selection: Box = [100, 100, 290, 152];
+  const whole = { x0: 0, x1: 1 };
+
+  expect(placeByBoxes([{ id: "s1", box: null }, { id: "s2" }], ink, selection)).toBeNull(); // positions not asked for
+  expect(placeByBoxes([{ id: "s1", box: { ...whole, y0: 0, y1: 0.4 } }], ink, selection)).toBeNull(); // half the ink unexplained
+  // One box cut into the middle of a line the other also holds.
+  const tangled = [{ id: "s1", box: { ...whole, y0: 0, y1: 1 } }, { id: "s2", box: { x0: 0.3, x1: 0.5, y0: 0.1, y1: 0.35 } }];
+  expect(placeByBoxes(tangled, ink, selection)).toBeNull();
 });

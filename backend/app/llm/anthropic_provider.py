@@ -31,6 +31,7 @@ from app.llm.base import (
 from app.llm.schema import (
     ExplanationPayload,
     HintPayload,
+    PositionedPayload,
     PracticePayload,
     RecognitionPayload,
     RecognizedStep,
@@ -77,7 +78,7 @@ class AnthropicProvider(LLMProvider):
         payload, usage = self._parse(
             system_prompt,
             [self._image_block(image), {"type": "text", "text": instruction}],
-            RecognitionPayload,
+            PositionedPayload if system_prompt.positions else RecognitionPayload,
             endpoint="recognize",
         )
         return ProviderResult(steps=[step.to_step() for step in payload.steps], usage=usage)
