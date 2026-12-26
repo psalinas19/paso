@@ -1,10 +1,11 @@
 import { Thumbnail } from "../canvas/PagesPanel";
 import type { Notebook, Page, Semester, Subject } from "../db";
+import { Icon } from "../icons";
 import { SubjectOptions } from "./Dialogs";
 import { colorOf, SUBJECT_COLORS } from "./names";
 
 /** Width of a notebook cover, in CSS px: big enough to recognise the first page and to hit with a finger. */
-const COVER_W = 132;
+const COVER_W = 136;
 
 export interface CoverActions {
   onOpen(notebook: Notebook): void;
@@ -37,7 +38,12 @@ export function Shelf({ subject, notebooks, pagesOf, subjects, semesters, readOn
         return (
           <li key={notebook.id}>
             <button type="button" className="cover" aria-label={`Abrir el cuaderno ${notebook.title}`} onClick={() => actions.onOpen(notebook)}>
-              {pages[0] ? <Thumbnail page={pages[0]} width={COVER_W} /> : <span className="blank" />}
+              <span className="book">
+                {pages[0] && !notebook.evicted ? <Thumbnail page={pages[0]} width={COVER_W} /> : (
+                  // Its pages are on the server: say so, rather than show an empty page.
+                  <span className="blank">{notebook.evicted && <Icon><path d="M7 18a4 4 0 01-.6-7.95A5.5 5.5 0 0117 9a4.5 4.5 0 01.5 9z" /></Icon>}</span>
+                )}
+              </span>
               <strong>{notebook.title}</strong>
               <small>{notebook.evicted ? "En el servidor" : pages.length === 1 ? "1 página" : `${pages.length} páginas`}</small>
             </button>

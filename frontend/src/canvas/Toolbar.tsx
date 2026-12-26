@@ -1,4 +1,3 @@
-import { Price } from "../account/Price";
 import { useId, type ReactNode } from "react";
 import { GearIcon, Icon, PlusIcon } from "../icons";
 
@@ -22,9 +21,6 @@ interface Props {
   size: number;
   canUndo: boolean;
   canRedo: boolean;
-  hasSelection: boolean;
-  /** The selection is one photo: it has a bar of its own. */
-  photo: unknown;
   /** An archived notebook: no writing tools, only the library and the menu. */
   readOnly?: boolean;
   onTool(kind: ToolKind): void;
@@ -32,11 +28,6 @@ interface Props {
   onSize(index: number): void;
   onUndo(): void;
   onRedo(): void;
-  onDeleteSelection(): void;
-  onDuplicateSelection(): void;
-  onReview(): void;
-  /** Draw the graph of the selected equation. */
-  onPlot(): void;
   onSettings(): void;
   onLibrary(): void;
   /** What can be put on the page. */
@@ -101,7 +92,8 @@ function Button(props: { label: string; pressed?: boolean; disabled?: boolean; o
 export function Toolbar(p: Props) {
   const menu = useId(), add = useId(); // two notebooks can be on screen at once
   return (
-    <div className="toolbar" role="toolbar" aria-label="Herramientas">
+    // What is done with a selection is beside the selection: nothing here comes and goes, so every tool stays where the hand learnt it.
+    <div className="tools"><div className="toolbar" role="toolbar" aria-label="Herramientas">
       <Button label="Biblioteca: materias y cuadernos" onClick={p.onLibrary}>
         <Icon>
           <path d="M5 4v16M9 4v16M13 5l5 15M4 20h16" />
@@ -142,31 +134,6 @@ export function Toolbar(p: Props) {
               <path d="M9.5 9.5l6 6M8 19h11" />
             </Icon>
           </Button>
-          {p.hasSelection && (
-            <button type="button" className="tool review-button" onClick={p.onReview}>
-              Revisar<Price of="check" short />
-            </button>
-          )}
-          {p.hasSelection && (
-            <button type="button" className="tool plot-button" onClick={p.onPlot}>
-              Graficar<Price of="plot" short />
-            </button>
-          )}
-          {p.hasSelection && !p.photo && (
-            <Button label="Duplicar la selección" onClick={p.onDuplicateSelection}>
-              <Icon>
-                <rect x="8" y="8" width="12" height="12" rx="2" />
-                <path d="M16 8V6a2 2 0 00-2-2H6a2 2 0 00-2 2v8a2 2 0 002 2h2" />
-              </Icon>
-            </Button>
-          )}
-          {p.hasSelection && !p.photo && (
-            <Button label="Borrar la selección" onClick={p.onDeleteSelection}>
-              <Icon>
-                <path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13M10 11v6M14 11v6" />
-              </Icon>
-            </Button>
-          )}
           <span className="sep" />
           <Button label="Deshacer" disabled={!p.canUndo} onClick={p.onUndo}>
             <Icon>
@@ -194,6 +161,6 @@ export function Toolbar(p: Props) {
         </Icon>
       </button>
       <Menu id={menu} groups={p.menu} />
-    </div>
+    </div></div>
   );
 }

@@ -1,3 +1,5 @@
+import { Leaving } from "../ui/Leaving";
+import { confirm } from "../ui/confirm";
 import { useLiveQuery } from "dexie-react-hooks";
 import { useState, type ReactNode } from "react";
 import { own } from "../account/space";
@@ -66,14 +68,16 @@ export function Library({ onOpen, onErrors, onSearch, onMap, onSettings, onError
     setWorking("");
   };
   const guard = (action: Promise<unknown>) => action.catch(() => onError("No se pudo guardar el cambio."));
-  // shortcut: native confirm dialogs; replace with in-app ones if they feel out of place on the iPad.
-  const askDelete = (what: string, action: () => Promise<unknown>) => {
-    if (window.confirm(`¿Borrar ${what}? Se borran de este equipo todas sus notas, revisiones y gráficas, y no se puede deshacer.${loadConfig().url ? " Si el servidor tenía copia, ahí se queda." : ""}`)) void guard(action());
+  const askDelete = async (what: string, action: () => Promise<unknown>) => {
+    const text = `Se borran de este equipo todas sus notas, revisiones y gráficas, y no se puede deshacer.${loadConfig().url ? " Si el servidor tenía copia, ahí se queda." : ""}`;
+    if (await confirm({ title: `¿Borrar ${what}?`, text, action: "Borrar", danger: true })) void guard(action());
   };
-  const archive = ({ id, name }: Semester) => {
-    const sure = window.confirm(
-      `¿Archivar el semestre ${name}?\n\nSus cuadernos se suben al servidor y salen de este equipo para liberar espacio. Siguen en la biblioteca, en Archivados: se abren con conexión, solo para leer. Nada se borra de aquí hasta que el servidor confirme que los tiene.`,
-    );
+  const archive = async ({ id, name }: Semester) => {
+    const sure = await confirm({
+      title: `¿Archivar el semestre ${name}?`,
+      action: "Archivar",
+      text: `Sus cuadernos se suben al servidor y salen de este equipo para liberar espacio. Siguen en la biblioteca, en Archivados: se abren con conexión, solo para leer. Nada se borra de aquí hasta que el servidor confirme que los tiene.`,
+    });
     if (sure) void job("Archivando", (progress) => archiveSemester(loadConfig(), id, progress));
   };
   const free = (id: string) =>
@@ -215,7 +219,7 @@ export function Library({ onOpen, onErrors, onSearch, onMap, onSettings, onError
             </>
           )}
         </header>
-        {working && <div className="banner" role="status">{working}</div>}
+        <Leaving>{working && <div className="banner" role="status">{working}</div>}</Leaving>
         {old && <p className="muted">Sus cuadernos están en el servidor. Se abren con conexión y solo para leer.</p>}
         {subject ? shelf(subject) : shelves(old ? subjectsOf(old) : current, !!old)}
         {!old && !(subject ? notebooksOf(subject) : current.flatMap(notebooksOf)).length && (
@@ -226,13 +230,13 @@ export function Library({ onOpen, onErrors, onSearch, onMap, onSettings, onError
         )}
       </div>
 
-      {asking?.kind === "notebook" && home && <NewNotebook subjects={current} semesters={active} start={home} onMade={(id) => onOpen(id)} onClose={() => setAsking(null)} />}
-      {asking?.kind === "subject" && <NewSubject semesters={active} start={subject?.semester_id} onMade={go} onClose={() => setAsking(null)} />}
-      {asking?.kind === "import" && home && <ImportDialog subjects={current} semesters={active} start={home} onFiles={importInto} onClose={() => setAsking(null)} />}
-      {asking?.kind === "rename" && (
+      <Leaving>{asking?.kind === "notebook" && home && <NewNotebook subjects={current} semesters={active} start={home} onMade={(id) => onOpen(id)} onClose={() => setAsking(null)} />}</Leaving>
+      <Leaving>{asking?.kind === "subject" && <NewSubject semesters={active} start={subject?.semester_id} onMade={go} onClose={() => setAsking(null)} />}</Leaving>
+      <Leaving>{asking?.kind === "import" && home && <ImportDialog subjects={current} semesters={active} start={home} onFiles={importInto} onClose={() => setAsking(null)} />}</Leaving>
+      <Leaving>{asking?.kind === "rename" && (
         <RenameDialog key={asking.id} title={RENAME[asking.what]} name={asking.name} onRename={(name) => rename(asking.what, asking.id, name)} onClose={() => setAsking(null)} />
-      )}
-      {examOf && (
+      )}</Leaving>
+      <Leaving>{examOf && (
         <PracticeDialog
           key={examOf.id}
           subjectName={examOf.title}
@@ -242,7 +246,7 @@ export function Library({ onOpen, onErrors, onSearch, onMap, onSettings, onError
           }}
           onClose={() => setExamOf(null)}
         />
-      )}
+      )}</Leaving>
     </main>
   );
 }

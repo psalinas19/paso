@@ -1,3 +1,4 @@
+import { confirm } from "../ui/confirm";
 import { useEffect, useImperativeHandle, useRef, useState, type PointerEvent as Press, type Ref } from "react";
 import { markPending } from "../backup/sync";
 import { PITCH } from "../canvas/NotebookCanvas";
@@ -118,9 +119,11 @@ function CellBox({ cell, page, pageIds, scale, readOnly }: { cell: Cell; page: n
           : <button type="button" className="run" onClick={() => void run()}>▶ Ejecutar</button>)}
         {!readOnly && (
           <button type="button" aria-label="Borrar la celda" onClick={() => {
-            if (!window.confirm("¿Borrar esta celda de código?")) return;
-            stopCell(cell.id);
-            void db.cells.delete(cell.id).then(() => markPending(cell.notebook_id));
+            void confirm({ title: "¿Borrar esta celda de código?", action: "Borrar", danger: true }).then((sure) => {
+              if (!sure) return;
+              stopCell(cell.id);
+              void db.cells.delete(cell.id).then(() => markPending(cell.notebook_id));
+            });
           }}>✕</button>
         )}
       </header>

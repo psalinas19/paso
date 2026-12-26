@@ -8,6 +8,7 @@ import { BackupLine } from "../backup/BackupLine";
 import { describeServerBackup } from "../backup/describe";
 import { changeWriting, PAPERS, useWritingPrefs } from "../canvas/prefs";
 import { checkHealth, getBackupState, getUsage, loadConfig, saveConfig, type Speed, type UsageSummary } from "../review/api";
+import { Icon } from "../icons";
 import { Guide } from "./Guide";
 import { Recover } from "./Recover";
 
@@ -23,6 +24,15 @@ const SECTIONS: { id: Section; name: string }[] = [
   { id: "server", name: session ? "Copia de tus notas" : "Servidor y respaldo" },
   { id: "about", name: "Acerca de" },
 ];
+
+const SECTION_ICONS: Record<Section, ReactNode> = {
+  account: <><circle cx="12" cy="8" r="3.6" /><path d="M5 20c.6-4 3.4-6 7-6s6.4 2 7 6" /></>,
+  writing: <path d="M4 20l1-4.5L16.5 4 20 7.5 8.5 19zM14 6.5l3.5 3.5" />,
+  guide: <><circle cx="12" cy="12" r="8.5" /><path d="M9.7 9.5a2.4 2.4 0 114 1.9c-1 .8-1.7 1.3-1.7 2.4M12 16.6v.1" /></>,
+  ai: <><path d="M5 12.5l4.5 4.5L19 7.5" /></>,
+  server: <path d="M7 18a4 4 0 01-.6-7.95A5.5 5.5 0 0117 9a4.5 4.5 0 01.5 9z" />,
+  about: <><circle cx="12" cy="12" r="8.5" /><path d="M12 11v5M12 8v.1" /></>,
+};
 
 /** One setting: what it is, what it does, and its control. */
 function Row({ title, note, children }: { title: string; note?: ReactNode; children?: ReactNode }) {
@@ -251,7 +261,7 @@ export function Settings({ start = "writing", onExample, onClose }: { start?: Se
             <button key={s.id} type="button" aria-current={s.id === section ? "page" : undefined} onClick={() => {
               setSection(s.id);
               setProblem("");
-            }}>{s.name}</button>
+            }}><Icon>{SECTION_ICONS[s.id]}</Icon>{s.name}</button>
           ))}
         </nav>
         <section>

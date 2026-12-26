@@ -61,6 +61,11 @@ export function summarise(review: Pick<Review, "recognition" | "verification">):
   return { tone: "ok", text: `Comprobé ${steps(proved)} y ${proved === 1 ? "se sigue" : "todos se siguen"} del anterior.${rest}` };
 }
 
+/** A minus sign for a negative number: a hyphen lets the line break between it and the number. */
+export function withMinus(text: string): string {
+  return text.replace(/(^|[\s(=:,])-(?=\d)/g, "$1\u2212");
+}
+
 /** How long a request took and where, or undefined when nothing was measured or nothing was called. */
 export function timingOf(response: CheckResponse, totalSeconds?: number): Review["timing"] {
   if (totalSeconds === undefined) return undefined;

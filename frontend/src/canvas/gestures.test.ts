@@ -88,6 +88,6 @@ test("a scribble erases what it covers, not what it merely touches", () => {
 
 test("jumping to a page keeps the zoom and puts that page at the top", () => {
   const view = { s: 2, tx: 30, ty: -500 };
-  expect(viewAtPage(view, 0, 808)).toEqual({ s: 2, tx: 30, ty: 24 });
-  expect(viewAtPage(view, 3, 808)).toEqual({ s: 2, tx: 30, ty: 24 - 3 * 808 * 2 });
+  expect(viewAtPage(view, 0, 808)).toEqual({ s: 2, tx: 30, ty: 76 });
+  expect(viewAtPage(view, 3, 808)).toEqual({ s: 2, tx: 30, ty: 76 - 3 * 808 * 2 });
 });

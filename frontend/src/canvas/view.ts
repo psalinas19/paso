@@ -43,27 +43,34 @@ export function zoomAt(v: View, x: number, y: number, factor: number): View {
   return { s, tx: x - (x - v.tx) * k, ty: y - (y - v.ty) * k };
 }
 
+/** Where the first page starts: under the tools, so that its first lines can be written on too. */
+export const TOP = 76;
+
 function clampAxis(t: number, page: number, viewport: number): number {
   if (page + 2 * MARGIN <= viewport) return (viewport - page) / 2;
   return Math.min(MARGIN, Math.max(viewport - page - MARGIN, t));
 }
 
-/** Keep the page reachable: centred when it fits, otherwise never scrolled out of view. */
+/**
+ * Keep the page reachable. Across, centred when it fits and otherwise never out of view.
+ * Down, it always hangs from the top, even when it fits: centred, the first page would jump
+ * as soon as writing on it adds the second one.
+ */
 export function clampView(v: View, viewportW: number, viewportH: number, docH = PAGE_H): View {
   return {
     s: v.s,
     tx: clampAxis(v.tx, PAGE_W * v.s, viewportW),
-    ty: clampAxis(v.ty, docH * v.s, viewportH),
+    ty: Math.min(TOP, Math.max(viewportH - docH * v.s - MARGIN, v.ty)),
   };
 }
 
 /** The same zoom, scrolled so page `index` starts at the top. `pitch` is page height plus gap. */
 export function viewAtPage(v: View, index: number, pitch: number): View {
-  return { ...v, ty: MARGIN - index * pitch * v.s };
+  return { ...v, ty: TOP - index * pitch * v.s };
 }
 
 /** Initial view: page as wide as the screen allows, top of the page visible. */
 export function fitWidth(viewportW: number, viewportH: number): View {
   const s = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, (viewportW - 2 * MARGIN) / PAGE_W));
-  return clampView({ s, tx: 0, ty: MARGIN }, viewportW, viewportH);
+  return clampView({ s, tx: 0, ty: TOP }, viewportW, viewportH);
 }

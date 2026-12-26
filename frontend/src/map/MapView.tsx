@@ -1,3 +1,4 @@
+import { Empty, Head } from "../ui/Screen";
 import { useLiveQuery } from "dexie-react-hooks";
 import { useMemo, useRef, useState, type PointerEvent, type WheelEvent } from "react";
 import { db } from "../db";
@@ -90,21 +91,21 @@ export function MapView({ focus, onBack, onOpen }: {
 
   return (
     <main className="library map">
-      <header>
-        <button type="button" className="quiet" onClick={onBack}>‹ Biblioteca</button>
-        <h1>Mapa</h1>
+      <Head title="Mapa de temas" onBack={onBack}>
         {subjects.length > 1 && (
           <select aria-label="Materia" value={subject} onChange={(e) => { setSubject(e.target.value); setPicked(undefined); }}>
             <option value="">Todas las materias</option>
             {subjects.map((s) => <option key={s} value={s}>{s}</option>)}
           </select>
         )}
-      </header>
-      <p className="muted">
+      </Head>
+      {map.pages.length > 0 && <p className="muted">
         Se arma solo con lo que la app ya leyó: tus revisiones y el texto de los PDF que importaste. Una hoja que no has revisado no aparece.
-      </p>
+      </p>}
       {!map.pages.length ? (
-        <p>Todavía no hay nada que enlazar. Revisa algún desarrollo o importa un PDF con texto y vuelve.</p>
+        <Empty title="Todavía no hay nada que enlazar" icon={<><circle cx="6" cy="7" r="2.5" /><circle cx="18" cy="6" r="2.5" /><circle cx="13" cy="18" r="2.5" /><path d="M8.5 7l7-.8M7 9.4l5 6.4M17 8.4l-3 7.2" /></>}>
+          El mapa se arma solo con tus revisiones y con el texto de los PDF que importes. Revisa algún desarrollo y vuelve.
+        </Empty>
       ) : (
         <div className="chart">
           <svg

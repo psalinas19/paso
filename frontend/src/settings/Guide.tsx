@@ -35,7 +35,7 @@ const GUIDE: { title: string; rows: { icon: ReactNode; do: string; get: ReactNod
   {
     title: "Mover y cambiar",
     rows: [
-      { icon: <Drawing><ellipse cx="20" cy="17" rx="14" ry="9" strokeDasharray="4 4" /><path d="M11 25c-1 3-1 5 2 8" /></Drawing>, do: "Lazo: encierra lo que quieras", get: "Arrástralo para moverlo, también a otra hoja. Las esquinas cambian el tamaño. Arriba salen Revisar, Graficar, Duplicar y Borrar." },
+      { icon: <Drawing><ellipse cx="20" cy="17" rx="14" ry="9" strokeDasharray="4 4" /><path d="M11 25c-1 3-1 5 2 8" /></Drawing>, do: "Lazo: encierra lo que quieras", get: "Arrástralo para moverlo, también a otra hoja. Las esquinas cambian el tamaño. Junto a lo que encerraste salen Revisar, Graficar, Duplicar y Borrar." },
       { icon: <Drawing><rect x="6" y="9" width="28" height="22" rx="3" /><path d="M7 27l8-7 5 4 6-7 8 8" /></Drawing>, do: "Toca una foto con el dedo", get: "La selecciona para moverla, girarla, recortarla o mandarla al frente o al fondo." },
       { icon: <Drawing><path d="M20 9v22M9 20h22" /></Drawing>, do: "Botón +", get: "Agrega fotos, un PDF o una celda de Python." },
     ],

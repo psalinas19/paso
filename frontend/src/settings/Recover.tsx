@@ -1,3 +1,4 @@
+import { confirm } from "../ui/confirm";
 import { useState } from "react";
 import { recoverable, recoverNotebook } from "../backup/archive";
 import { deleteNotebookCopy, loadConfig, type NotebookCard } from "../review/api";
@@ -49,8 +50,8 @@ export function Recover({ onError }: { onError(message: string): void }) {
                 type="button"
                 className="danger"
                 disabled={!!working}
-                onClick={() => {
-                  if (!window.confirm(`¿Borrar del servidor la copia de «${card.title}»? Este equipo no la tiene: se pierde para siempre.`)) return;
+                onClick={async () => {
+                  if (!(await confirm({ title: `¿Borrar del servidor la copia de «${card.title}»?`, text: "Este equipo no la tiene: se pierde para siempre.", action: "Borrar", danger: true }))) return;
                   void job("Borrando…", async () => {
                     await deleteNotebookCopy(loadConfig(), card.id);
                     drop(card.id);

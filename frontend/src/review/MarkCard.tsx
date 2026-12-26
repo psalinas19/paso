@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Price } from "../account/Price";
 import type { Review } from "../db";
 import type { Mark } from "./marks";
-import { summarise } from "./merge";
+import { summarise, withMinus } from "./merge";
 import { Latex, MARK, Prose } from "./ReviewPanel";
 
 export interface OpenMark {
@@ -71,7 +71,7 @@ export function MarkCard({ open, review, pinned, bounds, onPin, onHint, onOpenRe
           {verdict?.detail && (
             <div className="proved">
               <h4>Comprobación con matemáticas</h4>
-              <p>{verdict.detail}</p>
+              <p>{withMinus(verdict.detail)}</p>
             </div>
           )}
           {(hint?.hint || note || fix) && (

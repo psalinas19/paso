@@ -1,3 +1,5 @@
+import { Empty, Head } from "../ui/Screen";
+import { confirm } from "../ui/confirm";
 import { useLiveQuery } from "dexie-react-hooks";
 import { useEffect, useState } from "react";
 import { db, type PracticeRound, type Review } from "../db";
@@ -96,8 +98,8 @@ function Entry({ entry, taxonomy, actions }: { entry: BankError; taxonomy: Taxon
           type="button"
           className="quiet danger"
           disabled={busy}
-          onClick={() => {
-            if (window.confirm("¿Quitar este error del banco? Úsalo cuando no fue un error tuyo.")) run(actions.onRemove(entry.id));
+          onClick={async () => {
+            if (await confirm({ title: "¿Quitar este error del banco?", text: "Úsalo cuando no fue un error tuyo.", action: "Quitar" })) run(actions.onRemove(entry.id));
           }}
         >
           Quitar
@@ -132,10 +134,7 @@ export function BankScreen({ entries, taxonomy, status, actions, rounds = [], on
   const resolved = entries.filter((e) => e.resolved).length;
   return (
     <main className="library errors">
-      <header>
-        <button type="button" className="quiet" onClick={onBack}>‹ Biblioteca</button>
-        <h1>Mis errores</h1>
-      </header>
+      <Head title="Mis errores" onBack={onBack} />
       {status.kind === "loading" && <p className="muted" role="status">Actualizando…</p>}
       {status.kind === "stale" && (
         <p className="notice" role="status">
@@ -143,10 +142,10 @@ export function BankScreen({ entries, taxonomy, status, actions, rounds = [], on
         </p>
       )}
       {!entries.length && status.kind !== "loading" && (
-        <p className="muted">
-          Todavía no has guardado errores. Cuando una revisión marque un paso con ✕, toca «Guardar en mi banco de errores»: así el repaso sabrá qué
+        <Empty title="Todavía no has guardado errores" icon={<><path d="M12 4L3 20h18z" /><path d="M12 10v4.5M12 17.4v.1" /></>}>
+          Cuando una revisión marque un paso con ✕, toca «Guardar en mi banco de errores»: así el repaso sabrá qué
           ponerte a practicar.
-        </p>
+        </Empty>
       )}
       {frequent.length > 0 && (
         <section aria-label="Lo que más se repite">

@@ -6,11 +6,7 @@ import { own, session } from "../account/space";
 import type { Section } from "../settings/Settings";
 import { db, loadPages, type Page, type Photo, type Review, type SavedPlot } from "../db";
 import { fitView, type PlotView } from "../plot/evaluate";
-import { PlotCard } from "../plot/PlotCard";
-import { PlotsPanel } from "../plot/PlotsPanel";
 import { START } from "../plot/surface";
-import { SurfaceCard } from "../plot/SurfaceCard";
-import { ExportDialog } from "../export/ExportDialog";
 import { useLiveQuery } from "dexie-react-hooks";
 import { ApiError, getChat, isUnreachable, NotConnected, loadConfig, postCheck, postPlot, postCorrection, postExplain, postHint, postSolve, streamChat, type ChatMessage, type CheckResponse } from "../review/api";
 import { enqueue, sendQueued, toReview } from "../review/queue";
@@ -20,18 +16,30 @@ import { ImportError } from "../export/notebook";
 import { insertFiles, loosenBackground, photosFrom } from "../import/document";
 import { addCell, CellLayer, type CellLayerHandle } from "../python/CellLayer";
 import { changeInBank, followReview, refreshBank, removeFromBank, saveToBank } from "../errors/bank";
-import { ExerciseBar } from "../practice/ExerciseBar";
 import { exerciseOnPage, followExercise } from "../practice/rounds";
-import { MarkCard, type OpenMark } from "../review/MarkCard";
+import type { OpenMark } from "../review/MarkCard";
 import { mergeReview } from "../review/merge";
-import { ReviewPanel, type ReviewState } from "../review/ReviewPanel";
-import { CropDialog } from "./CropDialog";
+import type { ReviewState } from "../review/ReviewPanel";
+import { Leaving } from "../ui/Leaving";
+import { part } from "../ui/part";
+import type { Cover } from "../ui/SidePanel";
+import { SelectionBar, type SelectionBarHandle } from "./SelectionBar";
 import { NotebookCanvas, type Tool } from "./NotebookCanvas";
 import { cropped } from "./photos";
 import { afterDoubleTap, onPencilDoubleTap } from "../native/pencil";
 import { PagesPanel } from "./PagesPanel";
+import type { Box } from "../strokes/geometry";
 import { loadPrefs, PAPERS, savePrefs, useWritingPrefs } from "./prefs";
 import { PEN_COLORS, PEN_SIZES, Toolbar, type MenuGroup, type MenuItem, type ToolKind } from "./Toolbar";
+
+const ReviewPanel = part(() => import("../review/ReviewPanel").then((m) => m.ReviewPanel));
+const MarkCard = part(() => import("../review/MarkCard").then((m) => m.MarkCard));
+const PlotCard = part(() => import("../plot/PlotCard").then((m) => m.PlotCard));
+const SurfaceCard = part(() => import("../plot/SurfaceCard").then((m) => m.SurfaceCard));
+const PlotsPanel = part(() => import("../plot/PlotsPanel").then((m) => m.PlotsPanel));
+const ExportDialog = part(() => import("../export/ExportDialog").then((m) => m.ExportDialog));
+const ExerciseBar = part(() => import("../practice/ExerciseBar").then((m) => m.ExerciseBar));
+const CropDialog = part(() => import("./CropDialog").then((m) => m.CropDialog));
 
 /** The conversation once the backend has the answer to `message`, or null if it never gets there. */
 async function finishedChat(reviewId: string, message: string, before: number): Promise<ChatMessage[] | null> {
@@ -86,6 +94,18 @@ export function CanvasView({ notebookId, startPageId, openReviewId, split, tips,
   const [state, setState] = useState<{ canUndo: boolean; canRedo: boolean; hasSelection: boolean; photo: Photo | null }>({ canUndo: false, canRedo: false, hasSelection: false, photo: null });
   const [cropping, setCropping] = useState<Photo | null>(null);
   const layer = useRef<CellLayerHandle>(null);
+  const bar = useRef<SelectionBarHandle>(null);
+  const selected = useRef<[Box | null, boolean]>([null, false]);
+  /** What a panel takes of the page: the rest is where everything else goes. */
+  const [cover, setCover] = useState<Cover>({ right: 0, bottom: 0 });
+  const coverRef = useRef(cover);
+  coverRef.current = cover;
+  /** The part of the page that no panel is over. */
+  const room = () => ({ width: (hostRef.current?.clientWidth ?? 0) - coverRef.current.right, height: (hostRef.current?.clientHeight ?? 0) - coverRef.current.bottom });
+  /** What was sent to be reviewed, until the answer comes. */
+  const [asked, setAsked] = useState<{ pageId: string; box: Box } | null>(null);
+  /** The review whose marks are to appear one by one. */
+  const [fresh, setFresh] = useState("");
   const filePicker = useRef<HTMLInputElement>(null);
   const photoPicker = useRef<HTMLInputElement>(null);
   const [importing, setImporting] = useState("");
@@ -185,6 +205,10 @@ export function CanvasView({ notebookId, startPageId, openReviewId, split, tips,
         setPinned(false);
         setCard({ mark, x, y });
       },
+      onSelection: (box, photo) => {
+        selected.current = [box, photo];
+        bar.current?.place(box, photo);
+      },
       // The card stays beside its mark while the page moves (SPEC 6.4). Nothing to do, and no render, without one.
       onView: (view) => {
         layer.current?.place(view);
@@ -205,7 +229,23 @@ export function CanvasView({ notebookId, startPageId, openReviewId, split, tips,
   useEffect(() => canvas.current?.setTool(tool), [tool, notebookId]);
   useEffect(() => canvas.current?.setGestures(gestures), [gestures, notebookId]);
   useEffect(() => canvas.current?.setReadOnly(readOnly), [readOnly, notebookId]);
-  useEffect(() => canvas.current?.setReviews(reviews ?? []), [reviews, notebookId]);
+  useEffect(() => canvas.current?.setReviews(reviews ?? [], fresh), [reviews, notebookId, fresh]);
+  // The panel gone, the page has all the room again.
+  const covering = !!panel || graphsOpen;
+  useEffect(() => {
+    if (!covering) setCover({ right: 0, bottom: 0 });
+  }, [covering]);
+  // What the panel talks about stays in sight beside it.
+  const about = panel?.kind === "result" ? { pageId: panel.review.page_id, box: panel.review.box } : panel?.kind === "loading" ? asked : null;
+  const spot = about && `${about.pageId}/${about.box}`;
+  useEffect(() => {
+    const pane = hostRef.current?.parentElement;
+    pane?.style.setProperty("--cover-right", `${cover.right}px`);
+    pane?.style.setProperty("--cover-bottom", `${cover.bottom}px`);
+    const covered = cover.right || cover.bottom;
+    canvas.current?.setCovered(cover.right, cover.bottom, covered && about ? about : undefined);
+    // The review itself is replaced with every help asked for: only another place of the page moves the page.
+  }, [cover.right, cover.bottom, spot, notebookId]);
   useEffect(() => canvas.current?.setScribbleErase(scribble), [scribble, notebookId]);
   useEffect(() => savePrefs({ active, pen, size }, writingTool.current), [active, pen, size]);
 
@@ -226,6 +266,7 @@ export function CanvasView({ notebookId, startPageId, openReviewId, split, tips,
       if (wholePage) onError("Esta página está en blanco: no hay nada que revisar.");
       return;
     }
+    setAsked({ pageId: snapshot.pageId, box: snapshot.box });
     setPanel({ kind: "loading", since: Date.now() });
     hideTip();
     const selection = { notebookId, pageId: snapshot.pageId, box: snapshot.box, strokes: snapshot.strokes };
@@ -244,9 +285,12 @@ export function CanvasView({ notebookId, startPageId, openReviewId, split, tips,
       const started = performance.now();
       const result = await postCheck(loadConfig(), image, slug, snapshot.strokes, exerciseId, requestId);
       const saved = toReview(result, selection, (performance.now() - started) / 1000);
+      setFresh(saved.id);
       await db.reviews.put(saved); // kept on the iPad: readable later without connection
       await scored(result);
       setPanel({ kind: "result", review: saved });
+      // Done with it: what is left on the page is the marks. After a failure it stays, to try again.
+      if (!wholePage) canvas.current?.deselect();
     } catch (error) {
       const message = (error as Error).message;
       // The backend could not be reached at all: nothing was spent, so the request is worth keeping.
@@ -413,7 +457,7 @@ export function CanvasView({ notebookId, startPageId, openReviewId, split, tips,
   const menu: MenuGroup[] = [
     { title: "Revisar", items: [{ label: `Revisar la página completa${checkPrice ? ` · ${checkPrice}` : ""}`, run: () => void review(true) }, ...saved] },
     {
-      title: "Hojas",
+      title: `Hojas · ${where.current} de ${where.total}`,
       items: [
         // An archived notebook is read, not changed; a printed page hides its paper.
         ...(readOnly || !here || here.asset_id ? [] : [{
@@ -446,28 +490,37 @@ export function CanvasView({ notebookId, startPageId, openReviewId, split, tips,
       {cells.length > 0 && pageIds && <CellLayer ref={layer} cells={cells} pageIds={pageIds} view={() => canvas.current?.at} readOnly={readOnly} />}
       <input ref={filePicker} type="file" hidden multiple accept="application/pdf,.pdf,image/*" onChange={(e) => insert(e.currentTarget)} />
       <input ref={photoPicker} type="file" hidden multiple accept="image/*" onChange={(e) => addPhotos(e.currentTarget)} />
-      {state.photo && !readOnly && (
-        <div className="photo-bar" role="toolbar" aria-label="Foto seleccionada">
-          <button type="button" onClick={() => setCropping(state.photo)}>Recortar</button>
-          <button type="button" onClick={() => canvas.current?.turnPhoto()}>Girar 90°</button>
-          <button type="button" onClick={() => canvas.current?.stackPhoto(1)}>Al frente</button>
-          <button type="button" onClick={() => canvas.current?.stackPhoto(-1)}>Al fondo</button>
-          <button type="button" onClick={() => canvas.current?.duplicateSelection()}>Duplicar</button>
-          <button type="button" className="danger" onClick={() => canvas.current?.deleteSelection()}>Borrar</button>
-          <button type="button" className="primary" onClick={() => canvas.current?.deselect()}>Listo</button>
-        </div>
-      )}
+      <Leaving>{state.hasSelection && !readOnly && panel?.kind !== "loading" && (
+        <SelectionBar
+          ref={(handle) => {
+            bar.current = handle;
+            handle?.place(...selected.current);
+          }}
+          photo={!!state.photo}
+          room={room}
+          onReview={() => void review()}
+          onPlot={() => void plot()}
+          onCrop={() => setCropping(state.photo)}
+          onTurn={() => canvas.current?.turnPhoto()}
+          onStack={(direction) => canvas.current?.stackPhoto(direction)}
+          onDuplicate={() => canvas.current?.duplicateSelection()}
+          onDelete={() => canvas.current?.deleteSelection()}
+          onDone={() => canvas.current?.deselect()}
+        />
+      )}</Leaving>
       {cropping && (
         <CropDialog photo={cropping} onDone={(crop) => canvas.current?.changePhoto((p) => (p.id === cropping.id ? cropped(p, crop) : p))} onClose={() => setCropping(null)} />
       )}
-      <div className="page-indicator" aria-live="off">
+      {/* Seen when the page changes, and then out of the way. */}
+      <div key={`${where.current}/${where.total}`} className="page-indicator" aria-live="off">
         Página {where.current} de {where.total}
       </div>
       <Toolbar
         active={active}
         pen={pen}
         size={size}
-        {...state}
+        canUndo={state.canUndo}
+        canRedo={state.canRedo}
         readOnly={readOnly}
         onTool={choose}
         onPen={(i) => {
@@ -477,18 +530,14 @@ export function CanvasView({ notebookId, startPageId, openReviewId, split, tips,
         onSize={setSize}
         onUndo={() => canvas.current?.undo()}
         onRedo={() => canvas.current?.redo()}
-        onDeleteSelection={() => canvas.current?.deleteSelection()}
-        onDuplicateSelection={() => canvas.current?.duplicateSelection()}
-        onReview={() => void review()}
-        onPlot={() => void plot()}
         onSettings={() => onSettings()}
         onLibrary={onLibrary}
         add={add}
         menu={menu}
       />
       {readOnly && <div className="banner readonly" role="status">Semestre archivado: este cuaderno es de solo lectura.</div>}
-      {importing && <div className="banner" role="status">{importing}</div>}
-      {plotting && <div className="banner" role="status">Leyendo la ecuación para graficarla…</div>}
+      <Leaving>{importing && <div className="banner" role="status">{importing}</div>}</Leaving>
+      <Leaving>{plotting && <div className="banner" role="status">Leyendo la ecuación para graficarla…</div>}</Leaving>
       {graph?.variable2 && (
         <SurfaceCard
           key={graph.id}
@@ -509,18 +558,19 @@ export function CanvasView({ notebookId, startPageId, openReviewId, split, tips,
           onClose={() => setGraph(null)}
         />
       )}
-      {graphsOpen && (
+      <Leaving>{graphsOpen && (
         <PlotsPanel
           notebookId={notebookId}
+          onCover={setCover}
           onOpen={(saved) => {
             setGraph(saved);
             setGraphsOpen(false);
           }}
           onClose={() => setGraphsOpen(false)}
         />
-      )}
+      )}</Leaving>
       {practising && <ExerciseBar key={practising.exercise.id} {...practising} />}
-      {pagesOpen && (
+      <Leaving>{pagesOpen && (
         <PagesPanel
           notebookId={notebookId}
           current={where.current - 1}
@@ -532,14 +582,14 @@ export function CanvasView({ notebookId, startPageId, openReviewId, split, tips,
           onError={onError}
           onClose={() => setPagesOpen(false)}
         />
-      )}
+      )}</Leaving>
       {card && carded && (
         <MarkCard
           key={`${card.mark.reviewId}-${card.mark.stepId}`}
           open={card}
           review={carded}
           pinned={pinned}
-          bounds={{ width: hostRef.current?.clientWidth ?? 0, height: hostRef.current?.clientHeight ?? 0 }}
+          bounds={room()}
           onPin={() => setPinned((p) => !p)}
           onHint={() => applyTo(carded, (r) => postHint(loadConfig(), r.id))}
           onOpenReview={() => {
@@ -556,8 +606,8 @@ export function CanvasView({ notebookId, startPageId, openReviewId, split, tips,
           <button type="button" aria-label="Cerrar aviso" onClick={() => setBackOnline(false)}>✕</button>
         </div>
       )}
-      {exporting && <ExportDialog notebookId={notebookId} onClose={closeExport} onError={onError} />}
-      {panel && (
+      <Leaving>{exporting && <ExportDialog notebookId={notebookId} onClose={closeExport} onError={onError} />}</Leaving>
+      <Leaving>{panel && (
         <ReviewPanel
           state={panel}
           hasSelection={state.hasSelection}
@@ -567,12 +617,13 @@ export function CanvasView({ notebookId, startPageId, openReviewId, split, tips,
           onOpen={(opened) => setPanel({ kind: "result", review: opened })}
           onConnect={() => onSettings("account")}
           onStartOwn={onStartOwn}
+          onCover={setCover}
           onClose={() => setPanel(null)}
         />
-      )}
+      )}</Leaving>
       {tip && !panel && !readOnly && (
         <div className="tip" role="status">
-          <span>{state.hasSelection ? <>Ahora toca <b>Revisar</b>, arriba.</>
+          <span>{state.hasSelection ? <>Ahora toca <b>Revisar</b>, junto a lo que encerraste.</>
             : active === "lasso" ? "Rodea tu desarrollo con el lápiz, sin tocar otra cosa."
               : <>Escribe un ejercicio con sus pasos. Para revisarlo, toca el <b>lazo</b> y enciérralo.</>}</span>
           <button type="button" aria-label="Quitar la ayuda" onClick={hideTip}>✕</button>

@@ -1,5 +1,6 @@
 import { useLiveQuery } from "dexie-react-hooks";
 import { db } from "../db";
+import { Icon, PlusIcon } from "../icons";
 import type { Workspace } from "./workspace";
 
 /** The notebooks that are open. Only there when it has something to offer: several of them, or a split screen. */
@@ -29,8 +30,8 @@ export function Tabs({ workspace, onOpen, onClose, onAdd, onSplit }: {
           );
         })}
       </ul>
-      <button type="button" aria-label="Abrir otro cuaderno" title="Abrir otro cuaderno" onClick={onAdd}>+</button>
-      <button type="button" aria-pressed={two} onClick={onSplit}>{two ? "Una hoja" : "Dos hojas"}</button>
+      <button type="button" aria-label="Abrir otro cuaderno" title="Abrir otro cuaderno" onClick={onAdd}><PlusIcon /></button>
+      <button type="button" aria-pressed={two} onClick={onSplit}><Icon><rect x="4" y="5" width="16" height="14" rx="2" />{!two && <path d="M12 5v14" />}</Icon>{two ? "Una hoja" : "Dos hojas"}</button>
     </nav>
   );
 }

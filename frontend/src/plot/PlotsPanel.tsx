@@ -1,20 +1,18 @@
 import { useLiveQuery } from "dexie-react-hooks";
 import { db, type SavedPlot } from "../db";
+import { SidePanel, type Cover } from "../ui/SidePanel";
 import { Latex } from "../review/ReviewPanel";
 
 /** The graphs made in this notebook. They are kept on the iPad: opening one needs no connection. */
-export function PlotsPanel({ notebookId, onOpen, onClose }: {
+export function PlotsPanel({ notebookId, onOpen, onCover, onClose }: {
   notebookId: string;
   onOpen(plot: SavedPlot): void;
+  onCover(cover: Cover): void;
   onClose(): void;
 }) {
   const plots = useLiveQuery(() => db.plots.where("notebook_id").equals(notebookId).reverse().sortBy("created_at"), [notebookId]);
   return (
-    <aside className="review" aria-label="Gráficas guardadas">
-      <header>
-        <h2>Gráficas guardadas</h2>
-        <button type="button" className="quiet" onClick={onClose} aria-label="Cerrar gráficas">✕</button>
-      </header>
+    <SidePanel title="Gráficas guardadas" name="Gráficas guardadas" close="Cerrar gráficas" onCover={onCover} onClose={onClose}>
       {plots && !plots.length && (
         <p className="muted">Todavía no hay gráficas en este cuaderno. Rodea una ecuación con el lazo y toca Graficar.</p>
       )}
@@ -29,6 +27,6 @@ export function PlotsPanel({ notebookId, onOpen, onClose }: {
           </li>
         ))}
       </ul>
-    </aside>
+    </SidePanel>
   );
 }

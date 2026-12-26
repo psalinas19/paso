@@ -1,3 +1,4 @@
+import { confirm } from "../ui/confirm";
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { uploadPending, pendingNotebooks } from "../backup/sync";
 import { db } from "../db";
@@ -60,7 +61,7 @@ export function Account({ row: Row, onError }: { row: (p: { title: string; note?
     if (config.token && navigator.onLine) await uploadPending(config, Date.now() + 60_000).catch(() => {});
     const left = (await pendingNotebooks()).length;
     const warning = left ? `\n\n${left === 1 ? "Un cuaderno todavía no tiene" : `${left} cuadernos todavía no tienen`} copia en el servidor. No se pierde: vuelve al entrar en este equipo.` : "";
-    if (!window.confirm(`¿Cerrar la sesión de ${session!.email} en este equipo?\n\nTus notas dejan de verse aquí y vuelven cuando entres.${warning}`)) return setBusy("");
+    if (!(await confirm({ title: "¿Cerrar la sesión en este equipo?", text: `${session!.email}\n\nTus notas dejan de verse aquí y vuelven cuando entres.${warning}`, action: "Cerrar sesión" }))) return setBusy("");
     if (config.token) await closeSession(config).catch(() => {}); // unreachable: the device can be closed from another one
     leave();
   };

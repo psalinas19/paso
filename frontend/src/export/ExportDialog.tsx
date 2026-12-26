@@ -76,7 +76,8 @@ export function ExportDialog({ notebookId, onClose, onError }: {
         <p>Leyendo el cuaderno…</p>
       ) : (
         <>
-          <div className="row">
+          <div className="row choose">
+            <span className="muted">{chosen.size} de {data.pages.length} {data.pages.length === 1 ? "página" : "páginas"}</span>
             <button type="button" className="quiet" onClick={() => setChosen(new Set(data.pages.map((p) => p.page.id)))}>Todas</button>
             <button type="button" className="quiet" onClick={() => setChosen(new Set())}>Ninguna</button>
           </div>
@@ -94,7 +95,7 @@ export function ExportDialog({ notebookId, onClose, onError }: {
           <button type="button" className="primary" disabled={busy || !chosen.size} onClick={() => void pdf()}>
             {busy ? "Preparando…" : `Exportar ${chosen.size} ${chosen.size === 1 ? "página" : "páginas"} a PDF`}
           </button>
-          <div className="row">
+          <div className="row halves">
             <button type="button" disabled={busy || !chosen.size} onClick={() => void png()}>Imagen PNG</button>
             <button type="button" disabled={busy || !chosen.size} onClick={() => void svg()}>Vectores SVG</button>
           </div>

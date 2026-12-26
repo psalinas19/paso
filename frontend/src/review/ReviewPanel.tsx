@@ -12,7 +12,8 @@ import { Markdown } from "./markdown";
 import { useTaxonomy } from "../errors/useTaxonomy";
 import { describeAttempt } from "../practice/rounds";
 import { LOW_CONFIDENCE, type BankError, type Explanation, type Hint, type Solution, type Step, type StepStatus, type Taxonomy } from "./api";
-import { describeTiming, splitMath, summarise } from "./merge";
+import { describeTiming, splitMath, summarise, withMinus } from "./merge";
+import { SidePanel, type Cover } from "../ui/SidePanel";
 
 export type ReviewState =
   | { kind: "loading"; since: number }
@@ -53,7 +54,7 @@ export function Prose({ text }: { text: string }) {
         part.math ? (
           <span key={i} dangerouslySetInnerHTML={{ __html: katex.renderToString(part.text, { throwOnError: false, strict: "ignore" }) }} />
         ) : (
-          <span key={i}>{part.text}</span>
+          <span key={i}>{withMinus(part.text)}</span>
         ),
       )}
     </p>
@@ -267,7 +268,7 @@ function HintSection({ hint }: { hint: Hint }) {
       <h3>Pista</h3>
       <div className="proved">
         <h4>Comprobado con matemáticas</h4>
-        <p>{hint.verified}</p>
+        <p>{withMinus(hint.verified)}</p>
       </div>
       <div className="opinion">
         <h4>Opinión del modelo (puede equivocarse)</h4>
@@ -354,7 +355,7 @@ function SolutionSection({ solution }: { solution: Solution }) {
             <div>
               <Latex source={step.latex} />
               {given ? <p className="muted">Dato de tu hoja.</p> : why && <Prose text={why} />}
-              {!given && status === "error" && <p className="detail">{detail}</p>}
+              {!given && status === "error" && <p className="detail">{withMinus(detail)}</p>}
             </div>
           </li>
         ))}
@@ -397,8 +398,9 @@ function Help({ review, doubtful, actions }: { review: Review; doubtful: boolean
   return (
     <section className="help">
       <div className="row">
-        {offers.map((offer) => (
-          <button key={offer.id} type="button" className="primary" disabled={!!busy} onClick={ask(offer.id, offer.run)}>
+        {/* The first one is the one to try first: it helps without giving the answer away. */}
+        {offers.map((offer, i) => (
+          <button key={offer.id} type="button" className={i ? "soft" : "primary"} disabled={!!busy} onClick={ask(offer.id, offer.run)}>
             {busy === offer.id ? offer.waiting : <>{offer.label}<Price of={offer.id} /></>}
           </button>
         ))}
@@ -429,14 +431,17 @@ export function Result({ review, actions, bank, hasSelection = false }: { review
   return (
     <>
       {review.practice && <PracticeNote practice={review.practice} />}
-      <p className={summary.tone === "idle" ? "idle" : summary.tone}>{summary.text}</p>
+      <div className={`verdict ${summary.tone}`}>
+        <span aria-hidden="true">{summary.tone === "bad" ? "✕" : summary.tone === "ok" ? "✓" : "•"}</span>
+        <p>{summary.text}</p>
+      </div>
       {actions && !locked && <Help key={review.id} review={review} doubtful={doubtful} actions={actions} />}
       {review.hint && <HintSection hint={review.hint} />}
       {review.explanation && <ExplanationSection explanation={review.explanation} numberOf={numberOf} />}
       {review.solution && <SolutionSection solution={review.solution} />}
       <h3 className="yours">Tu desarrollo</h3>
       <ol className="steps">
-        {review.recognition.steps.map((step) => {
+        {review.recognition.steps.map((step, index) => {
           const verdict = verdicts.get(step.id);
           const status: StepStatus = verdict?.status ?? "unverifiable";
           // Problem data is not "correct": nothing was checked. It gets its own neutral mark.
@@ -444,7 +449,10 @@ export function Result({ review, actions, bank, hasSelection = false }: { review
           const hinted = pointed.has(step.id);
           return (
             <li key={step.id} className={`step ${given ? "given" : status}${hinted ? " hinted" : ""}`}>
-              <span className="mark" role="img" aria-label={given ? "Dato" : MARK[status].label}>{given ? "•" : MARK[status].symbol}</span>
+              <div className="which">
+                <span className="mark" role="img" aria-label={given ? "Dato" : MARK[status].label}>{given ? "•" : MARK[status].symbol}</span>
+                <small aria-label={`Paso ${index + 1}`}>{index + 1}</small>
+              </div>
               <div>
                 {editing === step.id && actions ? (
                   <StepEditor step={step} onSave={(latex) => actions.onCorrect(step.id, latex)} onCancel={() => setEditing(null)} />
@@ -463,7 +471,7 @@ export function Result({ review, actions, bank, hasSelection = false }: { review
                     )}
                     {corrected.has(step.id) && <p className="muted">Corregido por ti.</p>}
                     {hinted && <p className="muted">La ayuda habla de este paso.</p>}
-                    {verdict?.detail && <p className="detail">{verdict.detail}</p>}
+                    {verdict?.detail && <p className="detail">{withMinus(verdict.detail)}</p>}
                     {notes.has(step.id) && (
                       <div className="note">
                         <span>El modelo explica:</span>
@@ -476,7 +484,7 @@ export function Result({ review, actions, bank, hasSelection = false }: { review
                       <BankControl stepId={step.id} proved={status === "error"} entry={banked.get(step.id)} taxonomy={bank?.taxonomy ?? []} actions={actions} />
                     )}
                     {actions && (
-                      <button type="button" className="link" onClick={() => setEditing(step.id)}>
+                      <button type="button" className="link faint" onClick={() => setEditing(step.id)}>
                         Corregir lectura
                       </button>
                     )}
@@ -603,7 +611,7 @@ function LiveResult({ review, actions, hasSelection }: { review: Review; actions
 }
 
 /** Side panel: what the model read, step by step, and what the verifier says about each. */
-export function ReviewPanel({ state, hasSelection, notebookId, actions, onSendQueued, onOpen, onConnect, onStartOwn, onClose }: {
+export function ReviewPanel({ state, hasSelection, notebookId, actions, onSendQueued, onOpen, onConnect, onStartOwn, onCover, onClose }: {
   state: ReviewState;
   /** Something is selected with the lasso: the chat can be shown it. */
   hasSelection: boolean;
@@ -615,18 +623,24 @@ export function ReviewPanel({ state, hasSelection, notebookId, actions, onSendQu
   onConnect: () => void;
   /** Leave the example for a page of one's own. */
   onStartOwn: () => void;
+  onCover: (cover: Cover) => void;
   onClose: () => void;
 }) {
   return (
-    <aside className="review" aria-label="Revisión">
-      <header>
-        <h2>{state.kind === "history" ? "Revisiones guardadas" : state.kind === "queue" ? "Revisiones en espera" : "Revisión"}</h2>
-        <button type="button" className="quiet" onClick={onClose} aria-label="Cerrar revisión">✕</button>
-      </header>
+    <SidePanel
+      title={state.kind === "history" ? "Revisiones guardadas" : state.kind === "queue" ? "Revisiones en espera" : "Revisión"}
+      name="Revisión"
+      close="Cerrar revisión"
+      onCover={onCover}
+      onClose={onClose}
+    >
       {state.kind === "loading" && (
-        <p role="status">
-          Leyendo tu desarrollo… <Elapsed since={state.since} />
-        </p>
+        <>
+          <p role="status" className="reading">
+            Leyendo tu desarrollo… <span className="muted"><Elapsed since={state.since} /></span>
+          </p>
+          <div className="skeleton" aria-hidden="true"><i /><i /><i /><i /></div>
+        </>
       )}
       {state.kind === "error" && <p className={state.connect ? "idle" : "bad"} role="alert">{state.message}</p>}
       {state.kind === "error" && state.connect && <button type="button" className="primary" onClick={onConnect}>Entrar con mi correo</button>}
@@ -646,6 +660,6 @@ export function ReviewPanel({ state, hasSelection, notebookId, actions, onSendQu
       )}
       {state.kind === "history" && <History notebookId={notebookId} onOpen={onOpen} />}
       {state.kind === "queue" && <Queue notebookId={notebookId} onSend={onSendQueued} onOpen={onOpen} />}
-    </aside>
+    </SidePanel>
   );
 }

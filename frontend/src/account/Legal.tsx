@@ -1,8 +1,10 @@
 import { useEffect, useId, useRef, useState, type SyntheticEvent } from "react";
 import { createPortal } from "react-dom";
-import { Markdown } from "../review/markdown";
+import { part } from "../ui/part";
 import privacy from "./legal/privacidad.md?raw";
 import terms from "./legal/terminos.md?raw";
+
+const Markdown = part(() => import("../review/markdown").then((m) => m.Markdown));
 
 /** The version of the texts this app shows: what they agree to is what they had in front of them. */
 export const TEXTS_VERSION = /^Versión: (\S+)$/m.exec(privacy)?.[1] ?? "";

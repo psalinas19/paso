@@ -1,3 +1,4 @@
+import { confirm } from "../ui/confirm";
 import { useLiveQuery } from "dexie-react-hooks";
 import { useEffect, useId, useRef } from "react";
 import { db, isPhoto, loadPages, loadStrokes, type Page, type Photo } from "../db";
@@ -57,6 +58,7 @@ export function Thumbnail({ page, width = THUMB_W }: { page: Page; width?: numbe
         ctx.fill(inkPath({ ...stroke, size: Math.max(stroke.size, 3) }));
       }
       ctx.globalAlpha = 1;
+      canvas.dataset.drawn = "";
     };
     // A long notebook has dozens of pages: read and draw only the ones looked at.
     const observer = new IntersectionObserver((entries) => {
@@ -70,7 +72,7 @@ export function Thumbnail({ page, width = THUMB_W }: { page: Page; width?: numbe
       observer.disconnect();
     };
   }, [page.id, page.background, page.asset_id, width]);
-  return <canvas ref={ref} style={{ width, height: (width * PAGE_H) / PAGE_W }} />;
+  return <canvas ref={ref} className="thumbnail" style={{ width, height: (width * PAGE_H) / PAGE_W }} />;
 }
 
 /** Side panel with every page of the notebook small: tap one to go there. */
@@ -97,7 +99,7 @@ export function PagesPanel({ notebookId, current, readOnly, onGo, onError, onClo
     <aside className="pages" aria-label="Páginas">
       <header>
         <h2>Páginas</h2>
-        <button type="button" className="quiet" onClick={onClose} aria-label="Cerrar páginas">✕</button>
+        <button type="button" className="close" onClick={onClose} aria-label="Cerrar páginas">✕</button>
       </header>
       <ol>
         {pages.map((page, index) => (
@@ -118,7 +120,7 @@ export function PagesPanel({ notebookId, current, readOnly, onGo, onError, onClo
                     className="danger"
                     popoverTarget={`${prefix}${page.id}`}
                     popoverTargetAction="hide"
-                    onClick={() => window.confirm(`¿Borrar la página ${index + 1} con todo lo escrito? No se puede deshacer.`) && guard(deletePage(page.id))}
+                    onClick={async () => (await confirm({ title: `¿Borrar la página ${index + 1}?`, text: "Se borra con todo lo escrito y no se puede deshacer.", action: "Borrar", danger: true })) && guard(deletePage(page.id))}
                   >
                     Borrar página…
                   </button>

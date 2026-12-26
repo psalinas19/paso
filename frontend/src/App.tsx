@@ -11,15 +11,20 @@ import * as workspace from "./canvas/workspace";
 import { downloadNotebook, recoverNotebook } from "./backup/archive";
 import { startSync } from "./backup/engine";
 import { db, ensureFirstPage } from "./db";
-import { ErrorsView } from "./errors/ErrorsView";
 import { sweepPictures } from "./library/actions";
 import { openExample, wantsExample } from "./library/example";
 import { Library } from "./library/Library";
-import { MapView } from "./map/MapView";
-import { SearchView } from "./search/SearchView";
 import { isNative } from "./native/pencil";
 import { loadConfig } from "./review/api";
-import { Settings, type Section } from "./settings/Settings";
+import type { Section } from "./settings/Settings";
+import { Confirm } from "./ui/confirm";
+import { Leaving } from "./ui/Leaving";
+import { loadParts, part } from "./ui/part";
+
+const ErrorsView = part(() => import("./errors/ErrorsView").then((m) => m.ErrorsView));
+const MapView = part(() => import("./map/MapView").then((m) => m.MapView));
+const SearchView = part(() => import("./search/SearchView").then((m) => m.SearchView));
+const Settings = part(() => import("./settings/Settings").then((m) => m.Settings));
 
 const LAST_NOTEBOOK = own("last-notebook"); // what was kept before there were tabs
 
@@ -100,6 +105,7 @@ function Notes() {
     // The native app carries its files inside: no service worker, and nothing to announce.
     if (!isNative) registerSW({ immediate: true, onOfflineReady: () => setOfflineReady(true) });
     if (session?.token) void refreshCredits(loadConfig()).catch(() => {}); // the prices kept from last time will do
+    void loadParts();
     // The server and the other devices follow in the background. Free and silent.
     return startSync();
   }, []);
@@ -201,18 +207,19 @@ function Notes() {
       {screen === "errors" && <ErrorsView onBack={back} onOpen={(...to) => void openAt(...to)} />}
       {screen === "map" && <MapView focus={mapped} onBack={back} onOpen={(...to) => void openAt(...to)} />}
       <Consent />
-      {settings && <Settings start={settings} onExample={() => void showExample()} onClose={() => setSettings(null)} />}
-      {busy && <div className="banner" role="status">{busy}</div>}
-      {error && (
+      <Leaving>{settings && <Settings start={settings} onExample={() => void showExample()} onClose={() => setSettings(null)} />}</Leaving>
+      <Confirm />
+      <Leaving>{busy && <div className="banner" role="status">{busy}</div>}</Leaving>
+      <Leaving>{error && (
         <div className="banner banner-error" role="alert" onClick={() => setError("")}>
           {error} <span aria-hidden="true">✕</span>
         </div>
-      )}
-      {offlineReady && !error && (
+      )}</Leaving>
+      <Leaving>{offlineReady && !error && (
         <div className="banner" role="status">
           Lista para usarse sin conexión.
         </div>
-      )}
+      )}</Leaving>
     </>
   );
 }

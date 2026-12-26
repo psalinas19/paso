@@ -1,3 +1,4 @@
+import { Empty, Head } from "../ui/Screen";
 import { useState, type FormEvent } from "react";
 import { db, type Page, type Review } from "../db";
 import { getCheck, loadConfig, searchReviews, type CheckResponse, type SearchHit } from "../review/api";
@@ -67,6 +68,8 @@ export function HitRow({ hit, onShow, shown, error }: {
 
 type State = { kind: "idle" } | { kind: "loading" } | { kind: "error"; message: string } | { kind: "results"; query: string; hits: SearchHit[] };
 
+const LENS = <><circle cx="11" cy="11" r="6.5" /><path d="M16 16l4.5 4.5" /></>;
+
 const plain = (text: string) => text.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
 
 /** Imported pages whose text has every word. They are on this device, so this works without connection. */
@@ -118,12 +121,10 @@ export function SearchView({ onBack, onOpen }: {
 
   return (
     <main className="library search">
-      <header>
-        <button type="button" className="quiet" onClick={onBack}>‹ Biblioteca</button>
-        <h1>Buscar</h1>
-      </header>
+      <Head title="Buscar" onBack={onBack} />
       <form className="add" onSubmit={run}>
         <input
+          autoFocus
           type="search"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
@@ -137,10 +138,12 @@ export function SearchView({ onBack, onOpen }: {
         />
         <button type="submit" disabled={!query.trim() || state.kind === "loading"}>{state.kind === "loading" ? "Buscando…" : "Buscar"}</button>
       </form>
-      <p className="muted">
-        Busca en lo que se leyó de tus revisiones y en las pistas, explicaciones, soluciones y chats. No busca en la tinta que no has revisado. Los
-        acentos dan igual.
-      </p>
+      {state.kind === "idle" && (
+        <Empty title="Encuentra algo que ya revisaste" icon={LENS}>
+          Busca en lo que se leyó de tus revisiones, en las pistas, explicaciones, soluciones y chats, y en el texto de los PDF que importaste. No busca
+          en la tinta que no has revisado. Los acentos dan igual.
+        </Empty>
+      )}
       {imported.length > 0 && state.kind !== "idle" && (
         <>
           <h2>En las hojas que importaste</h2>
@@ -157,7 +160,9 @@ export function SearchView({ onBack, onOpen }: {
         </>
       )}
       {state.kind === "error" && <p className="bad" role="alert">{state.message}</p>}
-      {state.kind === "results" && !state.hits.length && !imported.length && <p>No encontré nada con «{state.query}».</p>}
+      {state.kind === "results" && !state.hits.length && !imported.length && (
+        <Empty title={`No encontré nada con «${state.query}»`} icon={LENS}>Prueba con menos palabras o con otra. La tinta que no has revisado no aparece aquí.</Empty>
+      )}
       {state.kind === "results" && state.hits.length > 0 && (
         <ul className="hits">
           {state.hits.map((hit) => (
