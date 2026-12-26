@@ -31,6 +31,10 @@ if ($old) {
     }
     Stop-ScheduledTask -TaskName $Name -TaskPath "\"
     Unregister-ScheduledTask -TaskName $Name -TaskPath "\" -Confirm:$false
+    # Stopping the task ends cmd, not the server it started: end that one by its command line.
+    Get-CimInstance Win32_Process |
+        Where-Object { $_.CommandLine -like "*uvicorn app.api.main:app*--port $Port*" } |
+        ForEach-Object { cmd /c "taskkill /T /F /PID $($_.ProcessId) >nul 2>&1" }
     for ($i = 0; $i -lt 15 -and (Test-Listening); $i++) { Start-Sleep 1 }
 }
 if ($Quitar) { Write-Host "Listo: Write ya no arranca solo. Tus datos siguen en $Backend\data."; exit 0 }

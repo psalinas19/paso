@@ -52,3 +52,4 @@ jobs:
           if ($LASTEXITCODE) { exit 1 }
           Start-Sleep 3
           if (Get-NetTCPConnection -State Listen -LocalPort 8787 -ErrorAction SilentlyContinue) { Write-Host "still running"; exit 1 }
+          if (Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -like "*carpeta con espacio*" }) { Write-Host "left something behind"; exit 1 }

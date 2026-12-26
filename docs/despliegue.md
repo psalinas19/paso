@@ -4,7 +4,7 @@ Para dejar de depender de tu laptop y del túnel. La libreta (`paso-libreta.paso
 
 > **Qué está comprobado.** La opción A (Fly.io) se siguió entera el 2026-11-16 y funciona. La subida de respaldos a R2, el 2026-12-23. La opción B no se ha seguido en un servidor real. La C se probó el 2026-12-26 en una máquina de prueba (arranca, pide el token, respalda), no todavía junto a Nextcloud.
 
-Hay tres caminos. Elige uno. El paso 1 (respaldos) es igual en todos.
+Hay cuatro caminos. Elige uno. El paso 1 (respaldos) es igual en todos.
 
 ## 1. Un lugar para los respaldos, fuera del servidor (Cloudflare R2)
 
@@ -165,6 +165,43 @@ curl http://localhost:8787/api/ping
 Si el túnel o el proxy corre dentro de un contenedor, su `localhost` no es el de la máquina. Pon `WRITE_BIND` en `deploy/.env` con la dirección de la máquina que ese contenedor alcanza. `WRITE_PORT` cambia el puerto si el 8787 está ocupado.
 
 Para actualizar después: `git pull` y otra vez el paso 3. Los comandos `docker compose` del apartado 2 llevan aquí `-f docker-compose.compartido.yml`.
+
+## Opción D: una PC con Windows, sin Docker
+
+Gratis. Write usa unos 270 MB de memoria en reposo. Es lo que corre hoy, con Tailscale para el HTTPS.
+
+1. Instala Python 3.12 y Tailscale, clona el repositorio (rama `phase-2`) y, desde `write\backend`:
+
+```powershell
+py -3.12 -m pip install uv
+```
+
+```powershell
+py -3.12 -m uv sync --no-dev
+```
+
+2. Copia `.env.example` a `.env` y pon `ANTHROPIC_API_KEY` y `APP_TOKEN`.
+3. En PowerShell **como administrador**, desde la carpeta `write`, déjalo encendido y con arranque automático:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File deploy\windows\arranque.ps1
+```
+
+4. Publícalo solo dentro de tu red de Tailscale, y deja que Tailscale conecte sin que nadie inicie sesión:
+
+```powershell
+tailscale serve --bg --https=8443 http://localhost:8787
+```
+
+```powershell
+tailscale set --unattended=true
+```
+
+5. En la página *Machines* de Tailscale, menú de esa máquina → **Disable key expiry**. Si no, a los 180 días hay que volver a iniciar sesión.
+
+El arranque crea la tarea programada `Write`: prioridad baja, sin límite de tiempo, y vuelve a levantarse si se cae. Hace un respaldo diario en `backend\backups`, **en el mismo disco**. Lo que diga el servidor queda en `backend\data\servidor.log`. Tras cambiar el `.env` o actualizar con `git pull` y `uv sync`, repite el paso 3. Para quitarlo, el mismo comando con `-Quitar`; los datos se quedan.
+
+`arranque.ps1` se prueba en un Windows de GitHub Actions (`.github/workflows/windows-startup.yml`), que no comprueba un reinicio de verdad.
 
 ## 2. Llevar al servidor lo que ya tienes en la laptop
 
