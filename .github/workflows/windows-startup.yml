@@ -1,0 +1,54 @@
+# The only check of deploy/windows/arranque.ps1 on a real Windows.
+name: Arranque en Windows
+
+on:
+  push:
+    paths:
+      - "deploy/windows/**"
+      - ".github/workflows/windows-startup.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  startup:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: carpeta con espacio
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install
+        working-directory: carpeta con espacio/backend
+        run: |
+          python -m pip install -q uv
+          python -m uv sync --no-dev
+          Set-Content .env "ANTHROPIC_API_KEY=unused`nAPP_TOKEN=prueba" -Encoding ascii
+      - name: Register, answer, back up
+        working-directory: carpeta con espacio
+        run: |
+          powershell -ExecutionPolicy Bypass -File deploy\windows\arranque.ps1
+          if ($LASTEXITCODE) { exit 1 }
+          Get-ScheduledTask -TaskName Write | Select-Object TaskName, State, @{n='Logon';e={$_.Principal.LogonType}}, @{n='Limit';e={$_.Settings.ExecutionTimeLimit}} | Format-List
+          $h = @{ Authorization = "Bearer prueba" }
+          Invoke-RestMethod http://127.0.0.1:8787/api/notebooks -Headers $h | Out-Null
+          for ($i = 0; $i -lt 20 -and -not (Get-ChildItem backend\backups\paso-*.tar.gz -ErrorAction SilentlyContinue); $i++) { Start-Sleep 1 }
+          Get-ChildItem backend\backups
+          Get-Content backend\data\servidor.log
+          if (-not (Get-ChildItem backend\backups\paso-*.tar.gz)) { Write-Host "no backup"; exit 1 }
+      - name: Register again, then remove
+        working-directory: carpeta con espacio
+        run: |
+          powershell -ExecutionPolicy Bypass -File deploy\windows\arranque.ps1
+          if ($LASTEXITCODE) { exit 1 }
+          powershell -ExecutionPolicy Bypass -File deploy\windows\arranque.ps1 -Quitar
+          if ($LASTEXITCODE) { exit 1 }
+          Start-Sleep 3
+          if (Get-NetTCPConnection -State Listen -LocalPort 8787 -ErrorAction SilentlyContinue) { Write-Host "still running"; exit 1 }
