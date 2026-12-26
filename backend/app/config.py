@@ -59,6 +59,16 @@ class Settings(BaseSettings):
         # The last one is the native iPad shell (Capacitor).
         "http://localhost:5173,capacitor://localhost"
     )
+    #: A server for several people (phase 6): each comes in with a code sent to
+    #: their email and sees only their own. Off, this is a personal server and
+    #: APP_TOKEN is the way in; on, APP_TOKEN opens nothing.
+    accounts_enabled: bool = False
+    #: The mail service that sends those codes. Port 465, or one with STARTTLS.
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_user: str = ""
+    smtp_password: str = ""
+    mail_from: str = ""
     data_dir: Path = DATA_DIR
     #: Empty = SQLite file inside data_dir.
     database_url: str = ""

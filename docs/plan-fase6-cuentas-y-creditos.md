@@ -1,10 +1,10 @@
 # Plan de la Fase 6: cuentas y créditos
 
-**Fecha:** 2026-12-26 · **Estado:** propuesta, espera aprobación. No hay nada construido.
+**Fecha:** 2026-12-26 · **Estado:** aprobado el 2026-12-26. **6a construida** ([ADR 0021](decisions/0021-cuentas.md)); 6b, 6c y 6d pendientes.
 
 **Meta:** que unos 10 estudiantes usen Write, cada uno con sus cuadernos y su saldo de IA, sin ver nada de los demás y sin que el gasto se salga de control. Es una prueba por invitación y gratuita: **cobrar y la App Store son fases posteriores**.
 
-Esto cambia el SPEC, que dice «un solo usuario» (§1 y §7) y deja fuera «cuentas o multiusuario» (§3). Al aprobar el plan se actualiza. La colaboración entre alumnos sigue fuera. Los precios no están en este documento porque el repositorio es público.
+Esto cambia el SPEC, que dice «un solo usuario» (§1 y §7) y deja fuera «cuentas o multiusuario» (§3). El SPEC ya se actualizó. La colaboración entre alumnos sigue fuera. Los precios no están en este documento porque el repositorio es público.
 
 ## Qué hay hoy
 

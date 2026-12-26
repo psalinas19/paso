@@ -110,10 +110,11 @@ def _add_missing(source: Path, target: Path) -> None:
     if not source.is_dir():
         return
     target.mkdir(parents=True, exist_ok=True)
-    for picture in source.iterdir():
-        kept = target / picture.name
+    for picture in source.rglob("*"):  # with accounts, each person has a folder
+        kept = target / picture.relative_to(source)
         if picture.suffix == ".tmp" or not picture.is_file() or kept.exists():
             continue
+        kept.parent.mkdir(parents=True, exist_ok=True)
         try:
             os.link(picture, kept)
         except OSError:  # another disk, or one without links
