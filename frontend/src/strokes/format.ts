@@ -14,6 +14,8 @@ export interface Stroke {
   /** Nominal stroke diameter in page units. */
   size: number;
   points: Point[];
+  /** Zoom it was written at: screen pixels (CSS) per page unit. Tells tremor from handwriting; missing on older strokes. */
+  scale?: number;
   /** Epoch milliseconds; also the drawing order within a page. */
   created_at: number;
 }

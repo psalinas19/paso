@@ -2,7 +2,7 @@ import { useLiveQuery } from "dexie-react-hooks";
 import { useEffect, useId, useRef } from "react";
 import { db, isPhoto, loadPages, loadStrokes, type Page, type Photo } from "../db";
 import { deletePage, movePage } from "../library/actions";
-import { outlinePoints, svgPath } from "../strokes/outline";
+import { inkPath } from "../strokes/outline";
 import { drawPhoto, layered } from "./photos";
 import { loadPicture } from "./pictures";
 import { BACKGROUND_COLOR, backgroundLines, PAGE_H, PAGE_W } from "./view";
@@ -51,11 +51,10 @@ export function Thumbnail({ page, width = THUMB_W }: { page: Page; width?: numbe
           continue;
         }
         const { stroke } = item;
-        const highlighter = stroke.tool === "highlighter";
-        ctx.globalAlpha = highlighter ? 0.35 : 1;
+        ctx.globalAlpha = stroke.tool === "highlighter" ? 0.35 : 1;
         ctx.fillStyle = stroke.color;
         // Thin handwriting vanishes at this size: draw it a little heavier than it is.
-        ctx.fill(new Path2D(svgPath(outlinePoints(stroke.points, Math.max(stroke.size, 3), true, highlighter ? 0 : 0.3))));
+        ctx.fill(inkPath({ ...stroke, size: Math.max(stroke.size, 3) }));
       }
       ctx.globalAlpha = 1;
     };

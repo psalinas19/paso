@@ -75,7 +75,7 @@ Libreta inteligente para iPad que revisa, corrige y explica desarrollos de ingen
 ## 4. Stack y restricciones
 
 - **Frontend:** PWA con React + Vite + TypeScript. Se usa en Safari de iPadOS, instalada en la pantalla de inicio.
-  - Tinta: Pointer Events (`pointerType === "pen"`, `pressure`) y `perfect-freehand` para el trazo. Usa `getCoalescedEvents` y `getPredictedEvents` si están disponibles.
+  - Tinta: Pointer Events (`pointerType === "pen"`, `pressure`) y `perfect-freehand` (reemplazado, ver ADR 0020) para el trazo. Usa `getCoalescedEvents` y `getPredictedEvents` si están disponibles.
   - Almacenamiento local: IndexedDB con Dexie.
   - Offline: service worker que cachea toda la app (app shell).
   - Render de matemáticas: KaTeX. Render del chat: Markdown.

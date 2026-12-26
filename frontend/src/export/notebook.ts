@@ -7,7 +7,7 @@ import { BACKGROUND_COLOR, BACKGROUND_LINE_WIDTH, backgroundLines, PAGE_H, PAGE_
 import { layered } from "../canvas/photos";
 import { baseOf } from "../backup/merge";
 import { STROKE_FORMAT_VERSION, type Point, type Stroke } from "../strokes/format";
-import { outlinePoints, quadSegments } from "../strokes/outline";
+import { outline, trace } from "../strokes/outline";
 
 export const EXPORT_FORMAT_VERSION = 1;
 
@@ -140,6 +140,7 @@ function readStroke(raw: unknown, pageId: string, where: string, keepId = false)
     color: s.color!,
     size: s.size!,
     points: points.map((p): Point => [p[0], p[1], p[2]]),
+    ...(isNumber(s.scale) && s.scale > 0 ? { scale: s.scale } : {}),
     created_at: s.created_at!,
   };
 }
@@ -330,23 +331,20 @@ export async function toPdf(pages: ExportedPage[], compress = true): Promise<Blo
         continue;
       }
       const { stroke } = item;
-      const highlighter = stroke.tool === "highlighter";
-      const curve = quadSegments(outlinePoints(stroke.points, stroke.size, true, highlighter ? 0 : 0.3));
-      if (!curve) continue;
-      // jsPDF takes cubic segments relative to where each one starts.
-      let [x, y] = curve.start;
-      const segments = curve.segments.map(([c, end]) => {
-        const seg = [
-          ((c[0] - x) * 2) / 3, ((c[1] - y) * 2) / 3,
-          end[0] - x + ((c[0] - end[0]) * 2) / 3, end[1] - y + ((c[1] - end[1]) * 2) / 3,
-          end[0] - x, end[1] - y,
-        ];
-        [x, y] = end;
-        return seg;
-      });
-      doc.setGState(new GState({ opacity: highlighter ? 0.35 : 1 }));
+      doc.setGState(new GState({ opacity: stroke.tool === "highlighter" ? 0.35 : 1 }));
       doc.setFillColor(stroke.color);
-      doc.lines(segments, curve.start[0], curve.start[1], [1, 1], "F", true);
+      let x = 0, y = 0;
+      trace({
+        moveTo: (px, py) => void doc.moveTo((x = px), (y = py)),
+        // A PDF has no quadratic curves: the same one, written as a cubic.
+        quadraticCurveTo(cx, cy, ex, ey) {
+          doc.curveTo(x + ((cx - x) * 2) / 3, y + ((cy - y) * 2) / 3, ex + ((cx - ex) * 2) / 3, ey + ((cy - ey) * 2) / 3, ex, ey);
+          x = ex;
+          y = ey;
+        },
+        closePath: () => void doc.close(),
+      }, outline(stroke));
+      doc.fill();
     }
   });
   return doc.output("blob");

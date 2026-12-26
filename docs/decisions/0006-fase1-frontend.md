@@ -21,7 +21,7 @@ La primera versión tenía un canvas por página, escalado con una transformaci�
 
 **Un registro de IndexedDB por trazo.** El autoguardado escribe solo el trazo nuevo. Borrar, mover y deshacer son operaciones «estos trazos se reemplazan por estos», que es también la unidad del historial de deshacer.
 
-**El contorno no se guarda.** Se guardan los puntos centrales; el contorno visible se calcula al dibujar (`perfect-freehand`). Así cambiar el aspecto del trazo no invalida datos. Dos ajustes salieron de probar en el iPad:
+**El contorno no se guarda.** Se guardan los puntos centrales; el contorno visible se calcula al dibujar (con `perfect-freehand` hasta el 2026-12-26; después, con un motor propio: [ADR 0020](0020-tinta.md)). Así cambiar el aspecto del trazo no invalida datos. Dos ajustes salieron de probar en el iPad:
 - Los huecos entre muestras lejanas se rellenan con una curva (Catmull-Rom) antes de calcular el contorno; sin eso los trazos rápidos salían adelgazados.
 - `streamline` (el suavizado del temblor de la mano) solo es seguro después de ese relleno: sobre muestras lejanas recortaba cerca de una cuarta parte de cada esquina. Queda en `0.2`.
 

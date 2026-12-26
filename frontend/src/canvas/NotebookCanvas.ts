@@ -11,7 +11,7 @@ import { MARK_RADIUS, markAnchor, markAt, marksFor, type Mark, type MarkTone } f
 import { selectionFrame } from "../review/frame";
 import { STROKE_FORMAT_VERSION, type Point, type Stroke } from "../strokes/format";
 import { boxOf, fractionInside, hitsStroke, inBox, unionBox, type Box, type XY } from "../strokes/geometry";
-import { outlinePoints, svgPath } from "../strokes/outline";
+import { inkPath, trusted } from "../strokes/outline";
 import { adjustShape, recognizeShape, shapePoints, type Shape } from "../strokes/shapes";
 import { handlesOf, isScribble, scaleFactors, scribbleTargets, tapCommand, type Axes } from "./gestures";
 import { draggedAngle, drawPhoto, inLasso, inOrder, layered, overCopies, photoAt, photoBox, stacked, transformed, withAngle } from "./photos";
@@ -102,7 +102,7 @@ interface Selection {
 }
 
 type Current =
-  | { mode: "ink"; id: number; page: number; points: Point[]; shape: Shape | null; base: Shape | null; snapFrom: XY; holdAnchor: XY; time: number }
+  | { mode: "ink"; id: number; page: number; points: Point[]; /** It landed without saying how hard. */ weightless: boolean; shape: Shape | null; base: Shape | null; snapFrom: XY; holdAnchor: XY; time: number }
   | { mode: "erase"; id: number; last: XY; at: XY; removed: Stroke[] }
   | { mode: "lasso"; id: number; page: number; points: XY[] }
   | { mode: "move" | "scale"; id: number; start: XY; now: XY; anchor: XY; axes: Axes; /** On screen: where it began, and where it is. */ from: XY; at: XY }
@@ -165,14 +165,12 @@ function drawMark(ctx: CanvasRenderingContext2D, placed: PlacedMark) {
   ctx.stroke();
 }
 
-const thinningOf = (tool: string) => (tool === "highlighter" ? 0 : 0.3);
-
 const writtenAt = (d: Drawn) => d.stroke.created_at;
 
 function makeDrawn(stroke: Stroke): Drawn {
   return {
     stroke,
-    path: new Path2D(svgPath(outlinePoints(stroke.points, stroke.size, true, thinningOf(stroke.tool)))),
+    path: inkPath(stroke),
     box: boxOf(stroke.points, stroke.size),
   };
 }
@@ -184,14 +182,14 @@ function paint(ctx: CanvasRenderingContext2D, path: Path2D, color: string, tool:
   ctx.globalAlpha = 1;
 }
 
-function drawBackground(ctx: CanvasRenderingContext2D, background: Page["background"]) {
+function drawBackground(ctx: CanvasRenderingContext2D, background: Page["background"], zoom: number) {
   ctx.beginPath();
   for (const [x1, y1, x2, y2] of backgroundLines(background)) {
     ctx.moveTo(x1, y1);
     ctx.lineTo(x2, y2);
   }
   ctx.strokeStyle = BACKGROUND_COLOR;
-  ctx.lineWidth = BACKGROUND_LINE_WIDTH;
+  ctx.lineWidth = Math.min(BACKGROUND_LINE_WIDTH, 1 / zoom); // up close the paper stays fine: only the ink grows
   ctx.stroke();
 }
 
@@ -775,7 +773,7 @@ export class NotebookCanvas {
       this.enterPage(ctx, i);
       ctx.fillStyle = "#fff";
       ctx.fillRect(0, 0, PAGE_W, PAGE_H);
-      drawBackground(ctx, p.page.background);
+      drawBackground(ctx, p.page.background, this.view.s);
       const picture = p.page.asset_id && pictureOf(p.page.asset_id, () => !this.disposed && this.invalidate());
       if (picture) ctx.drawImage(picture, 0, 0, PAGE_W, PAGE_H);
       const { under, over } = layered(this.photosOn(i).filter((photo) => !this.hidden.has(photo.id)), p.drawn, writtenAt);
@@ -833,6 +831,10 @@ export class NotebookCanvas {
     for (const c of [this.ink, this.overlay]) {
       c.width = Math.round(this.host.clientWidth * dpr);
       c.height = Math.round(this.host.clientHeight * dpr);
+      // Exactly one point drawn for each point of the screen. Filling a box half a
+      // point larger, the browser would stretch the picture and soften all of it.
+      c.style.width = `${c.width / dpr}px`;
+      c.style.height = `${c.height / dpr}px`;
     }
   }
 
@@ -867,12 +869,11 @@ export class NotebookCanvas {
 
     if (c?.mode === "ink" && (this.tool.kind === "pen" || this.tool.kind === "highlighter")) {
       onPage(c.page);
-      const points = c.shape ? shapePoints(c.shape) : predicted.length ? c.points.concat(predicted) : c.points;
+      const points = c.shape ? shapePoints(c.shape) : c.points.concat(trusted(c.points, predicted, 1 / s));
       // Drawn as a finished stroke even while writing: the line then reaches the
       // very last sample instead of trailing a little behind the pen, and it does
       // not change shape at the moment the pen lifts.
-      const outline = outlinePoints(points, this.tool.size, true, thinningOf(this.tool.kind));
-      paint(ctx, new Path2D(svgPath(outline)), this.tool.color, this.tool.kind);
+      paint(ctx, inkPath({ points, size: this.tool.size, tool: this.tool.kind, scale: s }), this.tool.color, this.tool.kind);
     }
     if (c?.mode === "lasso") {
       onPage(c.page);
@@ -1111,7 +1112,7 @@ export class NotebookCanvas {
       this.selection = null;
     } else {
       const p = this.local(e, page);
-      this.current = { mode: "ink", id, page, points: [[p[0], p[1], e.pressure || 0.5]], shape: null, base: null, snapFrom: p, holdAnchor: this.pos(e), time: e.timeStamp || 0 };
+      this.current = { mode: "ink", id, page, points: [[p[0], p[1], e.pressure || 0.5]], weightless: !e.pressure, shape: null, base: null, snapFrom: p, holdAnchor: this.pos(e), time: e.timeStamp || 0 };
       this.armHold();
     }
     try {
@@ -1180,7 +1181,13 @@ export class NotebookCanvas {
       // The Pencil reports faster than the screen refreshes; coalesced events are the
       // samples in between, predicted ones cut perceived latency and are never stored.
       const events = e.getCoalescedEvents?.() ?? [];
-      const point = (ev: PointerEvent): Point => [...this.local(ev, c.page), ev.pressure || 0.5];
+      const point = (ev: PointerEvent): Point => [...this.local(ev, c.page), ev.pressure || c.points[c.points.length - 1][2]];
+      if (c.weightless && e.pressure) {
+        // A guess for the landing would start every stroke with a blot: it landed as softly as it goes on.
+        const [first] = events;
+        c.points[0][2] = first?.pressure || e.pressure;
+        c.weightless = false;
+      }
       for (const ev of events.length ? events : [e]) {
         // Batches of pen samples can overlap: one that is older than a sample
         // already taken would make the line step back on itself and look broken.
@@ -1379,6 +1386,7 @@ export class NotebookCanvas {
         tool: this.tool.kind,
         color: this.tool.color,
         size: this.tool.size,
+        scale: Math.round(this.view.s * 1000) / 1000,
         points: c.shape ? shapePoints(c.shape) : c.points,
         created_at: Date.now(),
       };
@@ -1389,7 +1397,7 @@ export class NotebookCanvas {
         this.enterPage(this.ictx, c.page);
         paint(this.ictx, d.path, stroke.color, stroke.tool);
         this.ictx.restore();
-      } else this.invalidate();
+      } else this.render(); // now, not on the next frame: the line would blink as it leaves the overlay
       this.growIfLastHasInk();
       db.strokes
         .add(stroke)
@@ -1459,7 +1467,7 @@ export class NotebookCanvas {
       const as = (type: string) =>
         ({
           type, pointerType: "pen", pointerId: id, button: 0,
-          clientX: touch.clientX, clientY: touch.clientY, pressure: touch.force || 0.5,
+          clientX: touch.clientX, clientY: touch.clientY, pressure: touch.force,
         }) as unknown as PointerEvent;
       if (e.type === "touchstart" || e.type === "touchmove") {
         this.stylusId = touch.identifier;

@@ -4,7 +4,7 @@ import { db, isPhoto, type Asset, type Cell, type Photo } from "../db";
 import { centreOf, drawPhoto, layered, photoBox } from "../canvas/photos";
 import { BACKGROUND_COLOR, BACKGROUND_LINE_WIDTH, backgroundLines, PAGE_H, PAGE_W } from "../canvas/view";
 import { loadPicture } from "../canvas/pictures";
-import { outlinePoints, svgPath } from "../strokes/outline";
+import { inkPath, svgPath } from "../strokes/outline";
 import { toDataUrl, type ExportedPage } from "./notebook";
 
 type Box = { x: number; y: number; w: number; h: number };
@@ -91,7 +91,7 @@ export function pageSvg({ page, strokes, cells = [] }: ExportedPage, asset?: Pic
     if ("photo" in item) return photo(item.photo);
     const s = item.stroke;
     const marker = s.tool === "highlighter";
-    return `<path d="${svgPath(outlinePoints(s.points, s.size, true, marker ? 0 : 0.3))}" fill="${xml(s.color)}"${marker ? ' fill-opacity="0.35"' : ""}/>`;
+    return `<path d="${svgPath(s)}" fill="${xml(s.color)}"${marker ? ' fill-opacity="0.35"' : ""}/>`;
   });
   const drawn = cells.flatMap(cellItems).map((i) =>
     i.kind === "rect" ? `<rect x="${i.x}" y="${i.y}" width="${i.w}" height="${i.h}" fill="${i.fill}"/>`
@@ -161,7 +161,7 @@ export async function pagePng({ page, strokes, cells = [] }: ExportedPage): Prom
     const s = item.stroke;
     ctx.globalAlpha = s.tool === "highlighter" ? 0.35 : 1;
     ctx.fillStyle = s.color;
-    ctx.fill(new Path2D(svgPath(outlinePoints(s.points, s.size, true, s.tool === "highlighter" ? 0 : 0.3))));
+    ctx.fill(inkPath(s));
   }
   return new Promise((resolve, reject) => canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error("No se pudo crear la imagen."))), "image/png"));
 }

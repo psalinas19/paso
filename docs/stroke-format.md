@@ -26,6 +26,7 @@ Los trazos son el dato más valioso de la app (SPEC §12.1): se guardan como vec
 | `color` | Color CSS en hexadecimal. |
 | `size` | Diámetro nominal del trazo, en unidades de página. |
 | `points` | Lista de `[x, y, presión]` en el orden en que se escribieron. |
+| `scale` | Opcional (desde 2026-12-26). Zoom al escribirlo: píxeles CSS por unidad de página. Solo sirve para suavizar; sin él se toma 1.3. |
 | `created_at` | Milisegundos desde 1970 (UTC). También define el orden de dibujo dentro de la página. |
 
 ## Unidades
@@ -38,7 +39,7 @@ Las coordenadas no dependen del zoom ni de la pantalla donde se escribió.
 
 ## Cómo se dibuja
 
-`points` es la línea central. El contorno visible se calcula con `perfect-freehand` (parámetros en [`frontend/src/strokes/outline.ts`](../frontend/src/strokes/outline.ts)) y se rellena con `color`. El contorno **no** se guarda: si algún día cambia el algoritmo de dibujo, los datos siguen siendo válidos.
+`points` es la línea central. El contorno visible se calcula en [`frontend/src/strokes/outline.ts`](../frontend/src/strokes/outline.ts) ([ADR 0020](decisions/0020-tinta.md)) y se rellena con `color`. El contorno **no** se guarda: si algún día cambia el algoritmo de dibujo, los datos siguen siendo válidos.
 
 ## Dónde vive
 
