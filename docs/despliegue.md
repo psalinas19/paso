@@ -2,9 +2,9 @@
 
 Para dejar de depender de tu laptop y del túnel. La libreta (`paso-libreta.paso-frontend.workers.dev`) no cambia: solo cambia a dónde manda las revisiones.
 
-> **Qué está comprobado.** La opción A (Fly.io) se siguió entera el 2026-11-16 y funciona. La subida de respaldos a R2, el 2026-12-23. La opción B no se ha seguido en un servidor real.
+> **Qué está comprobado.** La opción A (Fly.io) se siguió entera el 2026-11-16 y funciona. La subida de respaldos a R2, el 2026-12-23. La opción B no se ha seguido en un servidor real. La C se probó el 2026-12-26 en una máquina de prueba (arranca, pide el token, respalda), no todavía junto a Nextcloud.
 
-Hay dos caminos. Elige uno. El paso 1 (respaldos) es igual en los dos.
+Hay tres caminos. Elige uno. El paso 1 (respaldos) es igual en todos.
 
 ## 1. Un lugar para los respaldos, fuera del servidor (Cloudflare R2)
 
@@ -129,6 +129,42 @@ curl https://tu-nombre.duckdns.org/api/ping
 ```
 
 Para actualizar después: `git pull` y otra vez `docker compose up -d --build`.
+
+## Opción C: una máquina tuya que ya sirve otras cosas (Nextcloud, Immich…)
+
+Gratis, y siempre disponible si la máquina está siempre prendida. No usa los puertos 80 ni 443 y no toca lo que ya corre ahí: tiene su propia red y sus propios volúmenes.
+
+1. En esa máquina:
+
+```bash
+git clone --branch phase-2 https://github.com/psalinas19/paso.git write
+```
+
+```bash
+cd write/deploy && cp ../backend/.env.example .env && chmod 600 .env
+```
+
+2. Edita `deploy/.env`: `ANTHROPIC_API_KEY`, `APP_TOKEN` y, si usas R2, las variables del paso 1.
+3. Arranca:
+
+```bash
+docker compose -f docker-compose.compartido.yml up -d --build
+```
+
+4. Comprueba ahí mismo. Debe responder `{"ok":true}`:
+
+```bash
+curl http://localhost:8787/api/ping
+```
+
+5. Ponle HTTPS con lo que esa máquina **ya use** para Nextcloud. El iPad lo exige: con `http://` no conecta.
+   - **Tailscale:** `tailscale serve --bg --https=8443 http://localhost:8787`. La dirección es `https://<máquina>.<tu-red>.ts.net:8443`, y el iPad necesita la app de Tailscale conectada.
+   - **Túnel de Cloudflare:** agrega al túnel otro nombre público que apunte a `http://localhost:8787`.
+   - **Nginx Proxy Manager, Caddy o Traefik:** otro nombre que apunte al puerto 8787 de la máquina.
+
+Si el túnel o el proxy corre dentro de un contenedor, su `localhost` no es el de la máquina. Pon `WRITE_BIND` en `deploy/.env` con la dirección de la máquina que ese contenedor alcanza. `WRITE_PORT` cambia el puerto si el 8787 está ocupado.
+
+Para actualizar después: `git pull` y otra vez el paso 3. Los comandos `docker compose` del apartado 2 llevan aquí `-f docker-compose.compartido.yml`.
 
 ## 2. Llevar al servidor lo que ya tienes en la laptop
 

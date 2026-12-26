@@ -1,0 +1,35 @@
+# Write on a machine that already serves other things (Nextcloud, Immich...):
+# option C of docs/despliegue.md.
+#
+#   cd deploy
+#   cp ../backend/.env.example .env      # then fill it in
+#   docker compose -f docker-compose.compartido.yml up -d --build
+#
+# It takes no port 80 or 443 and touches nothing of the others: its own project
+# name, network and volumes. HTTPS is put in front by whatever that machine
+# already uses (Tailscale, a Cloudflare tunnel, a reverse proxy).
+name: write
+
+services:
+  api:
+    build: ../backend
+    restart: unless-stopped
+    env_file: .env
+    ports:
+      # Only this machine can reach it, unless WRITE_BIND says otherwise.
+      - "${WRITE_BIND:-127.0.0.1}:${WRITE_PORT:-8787}:8000"
+    volumes:
+      - data:/data
+      - backups:/backups
+    # A formula that never ends must not starve the neighbours.
+    mem_limit: 1g
+    cpus: 2
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/ping')"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+volumes:
+  data:
+  backups:
