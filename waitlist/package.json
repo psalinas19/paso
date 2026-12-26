@@ -1,0 +1,13 @@
+{
+  "name": "write-waitlist",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test",
+    "build": "node build.mjs",
+    "deploy": "node build.mjs --deploy",
+    "list": "npx --yes wrangler@4.161.0 d1 execute write-waitlist --remote --command \"SELECT email, subject, ipad, source, date(joined_at / 1000, 'unixepoch') AS since FROM people ORDER BY joined_at\"",
+    "count": "npx --yes wrangler@4.161.0 d1 execute write-waitlist --remote --command \"SELECT source, COUNT(*) AS people FROM people GROUP BY source ORDER BY people DESC\""
+  },
+  "engines": { "node": ">=22.13" }
+}

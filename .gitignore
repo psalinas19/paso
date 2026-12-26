@@ -46,3 +46,7 @@ paso-*.tar.gz
 # Server backups made on a laptop, and the secrets of a server install.
 backend/backups/
 deploy/.env
+
+# The waiting list: who answers for the data is asked on the computer that publishes it.
+waitlist/responsable.json
+waitlist/wrangler.publish.jsonc

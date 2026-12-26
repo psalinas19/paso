@@ -1,0 +1,13 @@
+{
+  // The public page with the waiting list. Apart from the app on purpose: the
+  // app's address must never change, and this one keeps e-mail addresses.
+  "name": "write",
+  "main": "src/worker.js",
+  "compatibility_date": "2026-11-10",
+  "assets": { "directory": "./dist", "run_worker_first": ["/api/*"] },
+  // Without an id, the first deploy creates it and the next ones find it by its name.
+  "d1_databases": [{ "binding": "DB", "database_name": "write-waitlist" }],
+  "ratelimits": [{ "name": "LIMIT", "namespace_id": "4101", "simple": { "limit": 8, "period": 60 } }],
+  // Forgets whoever has waited a year: the privacy page promises it.
+  "triggers": { "crons": ["17 9 * * *"] }
+}
