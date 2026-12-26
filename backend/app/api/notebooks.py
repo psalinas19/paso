@@ -30,6 +30,7 @@ from pydantic import BaseModel
 from sqlmodel import select
 
 from app.db import NotebookBackup
+from app.ownership import folder_for, owner_of, taken
 
 #: A whole semester of dense notes is a few MB; this is room to spare.
 MAX_NOTEBOOK_BYTES = 64 * 1024 * 1024
@@ -84,7 +85,7 @@ def pages_of_copy(folder: Path, notebook_id: str) -> set[str]:
     return {page_id for page_id in ids if isinstance(page_id, str)}
 
 
-def assets_of_copy(path: Path) -> list[Path]:
+def assets_of_copy(path: Path, folder: Path) -> list[Path]:
     """The pictures (imported pages, photos) of one notebook: no other one uses them."""
     try:
         pages = json.loads(path.read_text(encoding="utf-8"))["pages"]
@@ -94,20 +95,19 @@ def assets_of_copy(path: Path) -> list[Path]:
                 ids.add(str((cell.get("picture") or {}).get("asset_id") or ""))
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return []
-    folder = path.parent.parent / "assets"
     return [f for i in ids if NOTEBOOK_ID.fullmatch(i) for f in folder.glob(f"{i}.*")]
 
 
-def add_notebook_routes(app: FastAPI, Db, auth: list, folder: Path) -> None:
-    """Register the notebook backups. They live as files under `folder`."""
-    folder.mkdir(parents=True, exist_ok=True)
+def add_notebook_routes(app: FastAPI, Db, auth: list, base: Path) -> None:
+    """Register the notebook backups. They live as files under `base`."""
+    base.mkdir(parents=True, exist_ok=True)
     # One upload at a time: checking the revision and writing the file are one step.
     writing = threading.Lock()
 
-    def path_of(notebook_id: str) -> Path:
+    def path_of(db, notebook_id: str) -> Path:
         if not NOTEBOOK_ID.fullmatch(notebook_id):
             raise HTTPException(404, "Ese cuaderno no existe en el servidor.")
-        return folder / f"{notebook_id}.paso.json"
+        return folder_for(base, owner_of(db)) / f"{notebook_id}.paso.json"
 
     @app.get("/api/notebooks", dependencies=auth)
     def list_notebooks(db: Db) -> BackupList:
@@ -124,7 +124,7 @@ def add_notebook_routes(app: FastAPI, Db, auth: list, folder: Path) -> None:
     ) -> BackupOut:
         """Keep this version of a notebook. `export` is the app's `.paso.json`;
         `base` is the revision it was made from, 0 for a notebook new to the server."""
-        path = path_of(notebook_id)
+        path = path_of(db, notebook_id)
         pages = export.get("pages")
         notebook = export.get("notebook")
         if export.get("format") != "paso-notebook" or not isinstance(pages, list):
@@ -138,6 +138,8 @@ def add_notebook_routes(app: FastAPI, Db, auth: list, folder: Path) -> None:
 
     def keep(db, notebook_id, path, export, notebook, pages, semester, base) -> BackupOut:
         row = db.get(NotebookBackup, notebook_id)
+        if row is None and taken(db, NotebookBackup, notebook_id):
+            raise HTTPException(404, "Ese cuaderno no existe en el servidor.")
         current = row.rev if row else 0
         if row and base is not None and base != current:
             raise HTTPException(409, "Otro dispositivo cambió este cuaderno. Hay que mezclar.")
@@ -172,7 +174,7 @@ def add_notebook_routes(app: FastAPI, Db, auth: list, folder: Path) -> None:
 
     @app.get("/api/notebooks/{notebook_id}", dependencies=auth)
     def get_notebook(db: Db, notebook_id: str) -> FileResponse:
-        path = path_of(notebook_id)
+        path = path_of(db, notebook_id)
         if db.get(NotebookBackup, notebook_id) is None or not path.is_file():
             raise HTTPException(404, "Ese cuaderno no existe en el servidor.")
         return FileResponse(path, media_type="application/json")
@@ -181,11 +183,11 @@ def add_notebook_routes(app: FastAPI, Db, auth: list, folder: Path) -> None:
     def delete_notebook(db: Db, notebook_id: str) -> dict[str, bool]:
         """Drop the server's copy. Never called on its own: deleting a notebook
         on the iPad leaves this one alone."""
-        path = path_of(notebook_id)
+        path = path_of(db, notebook_id)
         row = db.get(NotebookBackup, notebook_id)
         if row is None:
             raise HTTPException(404, "Ese cuaderno no existe en el servidor.")
-        pictures = assets_of_copy(path)
+        pictures = assets_of_copy(path, folder_for(base.parent / "assets", owner_of(db)))
         db.delete(row)
         db.commit()
         for stale in (path, path.with_suffix(".prev"), *pictures):

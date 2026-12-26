@@ -15,6 +15,7 @@ from sqlalchemy import Engine, UniqueConstraint, func
 from sqlmodel import Field, Session, SQLModel, create_engine, select
 
 from app.config import MIGRATIONS_DIR
+from app.ownership import Owned
 from app.schemas import RecognitionResult, Step
 
 
@@ -22,7 +23,7 @@ def _now() -> datetime:
     return datetime.now(UTC)
 
 
-class Check(SQLModel, table=True):
+class Check(Owned, table=True):
     """One review: what was sent, how it was read and what the verifier said."""
 
     id: str = Field(primary_key=True)
@@ -54,7 +55,7 @@ class Check(SQLModel, table=True):
     created_at: datetime = Field(default_factory=_now, index=True)
 
 
-class ChatMessage(SQLModel, table=True):
+class ChatMessage(Owned, table=True):
     """One message of the conversation about a review (SPEC 6.5)."""
 
     id: int | None = Field(default=None, primary_key=True)
@@ -66,7 +67,7 @@ class ChatMessage(SQLModel, table=True):
     created_at: datetime = Field(default_factory=_now)
 
 
-class ErrorEntry(SQLModel, table=True):
+class ErrorEntry(Owned, table=True):
     """One mistake the student confirmed as theirs (SPEC 6.6): the error bank.
 
     A snapshot, not a pointer: the step and what the verifier said are copied
@@ -94,7 +95,7 @@ class ErrorEntry(SQLModel, table=True):
     created_at: datetime = Field(default_factory=_now, index=True)
 
 
-class PracticeSession(SQLModel, table=True):
+class PracticeSession(Owned, table=True):
     """One round of practice (SPEC 6.6): a handful of exercises for one subject."""
 
     id: str = Field(primary_key=True)
@@ -107,7 +108,7 @@ class PracticeSession(SQLModel, table=True):
     created_at: datetime = Field(default_factory=_now, index=True)
 
 
-class Exercise(SQLModel, table=True):
+class Exercise(Owned, table=True):
     """One practice exercise and how the student's first attempt at it went."""
 
     id: str = Field(primary_key=True)
@@ -129,7 +130,7 @@ class Exercise(SQLModel, table=True):
     created_at: datetime = Field(default_factory=_now)
 
 
-class NotebookBackup(SQLModel, table=True):
+class NotebookBackup(Owned, table=True):
     """The server's copy of one notebook (SPEC 5): the iPad is not a permanent store.
 
     The notebook itself is a `.paso.json` file on disk, exactly as the app
@@ -151,7 +152,7 @@ class NotebookBackup(SQLModel, table=True):
     updated_at: datetime = Field(default_factory=_now, index=True)
 
 
-class UsageLog(SQLModel, table=True):
+class UsageLog(Owned, table=True):
     """One paid call. The monthly budget is enforced from this table."""
 
     id: int | None = Field(default=None, primary_key=True)
@@ -161,6 +162,39 @@ class UsageLog(SQLModel, table=True):
     output_tokens: int = 0
     cost_usd: float = 0.0
     created_at: datetime = Field(default_factory=_now, index=True)
+
+
+class User(SQLModel, table=True):
+    """Someone who may come in. Without a password: a code goes to the email."""
+
+    id: str = Field(primary_key=True)
+    #: Lower case, so it is found however it is typed.
+    email: str = Field(index=True, unique=True)
+    blocked: bool = False
+    created_at: datetime = Field(default_factory=_now)
+
+
+class LoginCode(SQLModel, table=True):
+    """A code sent by email. Hashed; good once, for a few minutes and a few tries."""
+
+    id: str = Field(primary_key=True)
+    user_id: str = Field(index=True)
+    code_hash: str
+    attempts: int = 0
+    used: bool = False
+    created_at: datetime = Field(default_factory=_now)
+    expires_at: datetime
+
+
+class AuthSession(SQLModel, table=True):
+    """One device where an account is open. Deleting the row signs it out."""
+
+    id: str = Field(primary_key=True)
+    user_id: str = Field(index=True)
+    token_hash: str = Field(index=True, unique=True)
+    device: str
+    created_at: datetime = Field(default_factory=_now)
+    last_seen_at: datetime = Field(default_factory=_now)
 
 
 _STEPS = TypeAdapter(list[Step])
@@ -200,11 +234,13 @@ def month_start(now: datetime | None = None) -> datetime:
     return now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
 
 
-def month_spend(session: Session, now: datetime | None = None) -> float:
-    """Total spend in USD for the current calendar month (UTC)."""
+def month_spend(session: Session, now: datetime | None = None, everyone: bool = False) -> float:
+    """Spend in USD for the current calendar month (UTC): of whoever the session
+    belongs to, or of the whole server."""
     total = session.exec(
         select(func.coalesce(func.sum(UsageLog.cost_usd), 0.0)).where(
             UsageLog.created_at >= month_start(now)
-        )
+        ),
+        execution_options={"everyone": everyone},
     ).one()
     return float(total)

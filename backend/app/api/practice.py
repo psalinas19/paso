@@ -26,6 +26,7 @@ from app.api.common import UsageSummary
 from app.api.errors import _subject
 from app.db import Check, ErrorEntry, Exercise, PracticeSession, current_steps
 from app.llm.base import LLMProvider, ProviderError
+from app.ownership import taken
 from app.schemas import Step, Usage, VerificationResult
 from app.subjects.loader import SubjectConfig
 from app.tutor.common import VerifyFn
@@ -266,6 +267,8 @@ def add_practice_routes(app: FastAPI, Db, auth: list, core: Core) -> None:
         round_id = body.request_id or uuid.uuid4().hex
         with core.one_at_a_time(f"round:{round_id}"):
             done = db.get(PracticeSession, round_id)
+            if done is None and taken(db, PracticeSession, round_id):
+                raise HTTPException(404, "Ese repaso no existe en el backend.")
             return reply(db, done, 0.0) if done else write_round(db, body, round_id)
 
     def material_of(db: Session, body: GenerateRequest) -> list[str]:

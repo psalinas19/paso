@@ -15,6 +15,7 @@ from sqlalchemy import Engine, text
 from sqlmodel import Session, select
 
 from app.db import ChatMessage, Check, current_steps
+from app.ownership import owner_of
 from app.schemas import Explanation, Hint, Solution
 
 #: Marks around a matched word inside a snippet. Control characters, so no
@@ -117,16 +118,20 @@ def split_snippet(marked: str) -> list[tuple[str, bool]]:
 
 
 def search(db: Session, query: str, limit: int = MAX_HITS) -> list[Found]:
-    """Reviews matching every word of `query`, best first, one entry per review."""
+    """Reviews of whoever the session belongs to that match every word of `query`,
+    best first, one entry per review."""
     expression = match_expression(query)
     if expression is None:
         return []
     rows = db.connection().execute(
         text(
             "SELECT check_id, kind, snippet(search_index, 2, :open, :close, '…', 16) "
-            "FROM search_index WHERE search_index MATCH :match ORDER BY rank LIMIT 300"
+            # The index has no owner and the session cannot add one to plain SQL.
+            "FROM search_index WHERE search_index MATCH :match "
+            'AND check_id IN (SELECT id FROM "check" WHERE owner_id = :owner) '
+            "ORDER BY rank LIMIT 300"
         ),
-        {"open": HIT_OPEN, "close": HIT_CLOSE, "match": expression},
+        {"open": HIT_OPEN, "close": HIT_CLOSE, "match": expression, "owner": owner_of(db)},
     )
     found: dict[str, Found] = {}
     for check_id, kind, marked in rows:

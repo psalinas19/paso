@@ -30,6 +30,8 @@ from PIL import UnidentifiedImageError
 from pydantic import BaseModel
 from sqlmodel import Session, func, select
 
+from app.accounts import session_for
+from app.api.accounts import add_account_routes
 from app.api.assets import add_asset_routes
 from app.api.common import UsageSummary
 from app.api.errors import ErrorOut, add_error_routes, entries_of, follow_correction
@@ -52,6 +54,7 @@ from app.backup import run_once as backup_once
 from app.cli_common import MissingApiKeyError, build_provider
 from app.config import Settings, get_settings
 from app.db import (
+    AuthSession,
     ChatMessage,
     Check,
     Exercise,
@@ -64,6 +67,8 @@ from app.db import (
     month_start,
 )
 from app.llm.base import ChatTurn, LLMProvider, PreparedImage, ProviderError
+from app.mail import Mailer, smtp_mailer
+from app.ownership import OWNER, OwnedSession, folder_for, owner_of, taken
 from app.recognition.image import prepare_image
 from app.recognition.service import recognize
 from app.schemas import (
@@ -195,9 +200,16 @@ def strokes_of(row: Check) -> list[dict]:
     )
 
 
-def create_app(settings: Settings | None = None, provider: LLMProvider | None = None) -> FastAPI:
-    """Build the app. Tests pass their own settings and a fake provider."""
+def create_app(
+    settings: Settings | None = None,
+    provider: LLMProvider | None = None,
+    mailer: Mailer | None = None,
+) -> FastAPI:
+    """Build the app. Tests pass their own settings, a fake provider and a fake mailer."""
     settings = settings or get_settings()
+    if settings.accounts_enabled:
+        # The cache of readings knows nothing about people.
+        settings = settings.model_copy(update={"recognition_cache_enabled": False})
     settings.data_dir.mkdir(parents=True, exist_ok=True)
     images_dir = settings.data_dir / "images"
     images_dir.mkdir(exist_ok=True)
@@ -254,20 +266,37 @@ def create_app(settings: Settings | None = None, provider: LLMProvider | None = 
         allow_headers=["Authorization", "Content-Type"],
     )
 
-    def require_token(authorization: Annotated[str | None, Header()] = None) -> None:
+    def token_of(authorization: Annotated[str | None, Header()] = None) -> str:
+        return (authorization or "").removeprefix("Bearer ").strip()
+
+    def require_session(sent: Annotated[str, Depends(token_of)]) -> AuthSession:
+        found = session_for(engine, sent)
+        if found is None:
+            raise HTTPException(401, "Tu sesión se cerró. Vuelve a entrar con tu correo.")
+        return found
+
+    def require_token(sent: Annotated[str, Depends(token_of)]) -> str:
         if not settings.app_token:
             raise HTTPException(503, "El backend no tiene APP_TOKEN configurado en backend/.env.")
-        sent = (authorization or "").removeprefix("Bearer ").strip()
         # Constant-time comparison: do not leak how much of the token matched.
         if not secrets.compare_digest(sent.encode(), settings.app_token.encode()):
             raise HTTPException(401, "Token incorrecto. Revisa el token en los ajustes de la app.")
 
-    def session() -> Iterator[Session]:
-        with Session(engine) as db:
+        return OWNER
+
+    def require_account(who: Annotated[AuthSession, Depends(require_session)]) -> str:
+        return who.user_id
+
+    # Who is asking: an account, or the only person of a personal server.
+    owner = require_account if settings.accounts_enabled else require_token
+
+    def session(me: Annotated[str, Depends(owner)]) -> Iterator[Session]:
+        with OwnedSession(engine, me) as db:
             yield db
 
     Db = Annotated[Session, Depends(session)]
-    auth = [Depends(require_token)]
+    Me = Annotated[str, Depends(owner)]
+    auth = [Depends(owner)]
 
     def summary(db: Session) -> UsageSummary:
         return UsageSummary(
@@ -281,7 +310,7 @@ def create_app(settings: Settings | None = None, provider: LLMProvider | None = 
     @app.get("/api/ping")
     def ping() -> dict[str, bool]:
         """For the host's health check: says the process is up, and nothing else.
-        The only route without the token, so it must never say more than this."""
+        Open to anyone, so it must never say more than this."""
         return {"ok": True}
 
     @app.get("/api/health", dependencies=auth)
@@ -297,7 +326,8 @@ def create_app(settings: Settings | None = None, provider: LLMProvider | None = 
             offsite=bool(settings.backup_remote),
             ok=last.get("ok"),
             at=last.get("at"),
-            detail=last.get("detail", ""),
+            # What went wrong names folders and services: for whoever runs this only.
+            detail="" if settings.accounts_enabled else last.get("detail", ""),
         )
 
     @app.get("/api/usage", dependencies=auth)
@@ -306,7 +336,10 @@ def create_app(settings: Settings | None = None, provider: LLMProvider | None = 
 
     def refuse_over_budget(db: Session) -> None:
         # Refuse before spending: once the month's budget is used up, no call is made.
-        spent = month_spend(db)
+        # It is the server's budget: what everybody spent counts.
+        spent = month_spend(db, everyone=True)
+        if spent >= settings.monthly_budget_usd and settings.accounts_enabled:
+            raise HTTPException(402, "Write llegó a su límite de IA de este mes. Vuelve pronto.")
         if spent >= settings.monthly_budget_usd:
             raise HTTPException(
                 402,
@@ -438,6 +471,8 @@ def create_app(settings: Settings | None = None, provider: LLMProvider | None = 
             done = db.get(Check, check_id)
             if done is not None:
                 return respond(db, done, 0.0)
+            if taken(db, Check, check_id):
+                raise HTTPException(404, "No existe esa revisión en el backend.")
             if strokes_file is not None:
                 # As a file: a form field stops at 1 MB, which a full page goes over.
                 raw = strokes_file.file.read(MAX_STROKES_BYTES + 1)
@@ -471,7 +506,7 @@ def create_app(settings: Settings | None = None, provider: LLMProvider | None = 
         llm = model(effort)
 
         # 32 hex digits, checked above: nothing else from the request reaches the path.
-        path = images_dir / f"{check_id}.png"
+        path = folder_for(images_dir, owner_of(db)) / f"{check_id}.png"
         path.write_bytes(data)
 
         try:
@@ -528,7 +563,7 @@ def create_app(settings: Settings | None = None, provider: LLMProvider | None = 
             raise HTTPException(413, "La imagen es demasiado grande. Selecciona una región menor.")
         llm = model(effort)
         # Read and thrown away: the graph is kept by the notebook, with the page.
-        path = images_dir / f"plot-{uuid.uuid4().hex}.png"
+        path = folder_for(images_dir, owner_of(db)) / f"plot-{uuid.uuid4().hex}.png"
         path.write_bytes(data)
         try:
             recognition = recognize(path, subject_config, llm, settings)
@@ -554,7 +589,9 @@ def create_app(settings: Settings | None = None, provider: LLMProvider | None = 
         """Every review made on the pages of a notebook the server keeps, so a
         recovered notebook gets its reviews back and not only its ink. They are
         matched by page: the strokes of a review say which page they were on."""
-        pages = pages_of_copy(settings.data_dir / "notebooks", notebook_id)
+        pages = pages_of_copy(
+            folder_for(settings.data_dir / "notebooks", owner_of(db)), notebook_id
+        )
         found = []
         for row in db.exec(select(Check).order_by(Check.created_at)).all():
             strokes = strokes_of(row)
@@ -669,11 +706,12 @@ def create_app(settings: Settings | None = None, provider: LLMProvider | None = 
         db.commit()
         return respond(db, row, cost, usage.latency_ms if usage else 0)
 
-    def picture_at(path: Path | str) -> PreparedImage | None:
+    def picture_at(path: Path | str, me: str) -> PreparedImage | None:
         # Paths are stored whole. After moving from the laptop to the server (or
         # restoring elsewhere) they name a folder that is not there, so look the
         # file up by its name; PureWindowsPath splits on both kinds of slash.
-        for candidate in (Path(path), images_dir / PureWindowsPath(path).name):
+        mine = folder_for(images_dir, me)
+        for candidate in (Path(path), mine / PureWindowsPath(path).name):
             try:
                 return prepare_image(candidate, settings.max_image_edge)
             except (OSError, UnidentifiedImageError):
@@ -681,7 +719,7 @@ def create_app(settings: Settings | None = None, provider: LLMProvider | None = 
         return None  # the tutor still works from the transcription alone
 
     def picture_of(row: Check) -> PreparedImage | None:
-        return picture_at(row.image_path)
+        return picture_at(row.image_path, row.owner_id)
 
     def verifier_for(subject_config: SubjectConfig, spent: list[float]):
         """The verifier as the tutor calls it; `spent` collects how long it took."""
@@ -804,7 +842,8 @@ def create_app(settings: Settings | None = None, provider: LLMProvider | None = 
 
         # Kept only once the answer is complete, like the question it came with.
         attached: PreparedImage | None = None
-        attachment = images_dir / f"chat-{uuid.uuid4().hex}.png"
+        me = owner_of(db)
+        attachment = folder_for(images_dir, me) / f"chat-{uuid.uuid4().hex}.png"
         if image is not None:
             data = image.file.read(MAX_UPLOAD_BYTES + 1)
             if len(data) > MAX_UPLOAD_BYTES:
@@ -812,7 +851,7 @@ def create_app(settings: Settings | None = None, provider: LLMProvider | None = 
                     413, "La imagen es demasiado grande. Selecciona una región menor."
                 )
             attachment.write_bytes(data)
-            attached = picture_at(attachment)
+            attached = picture_at(attachment, me)
             if attached is None:
                 attachment.unlink(missing_ok=True)
                 raise HTTPException(400, "El archivo enviado no es una imagen válida.")
@@ -827,7 +866,7 @@ def create_app(settings: Settings | None = None, provider: LLMProvider | None = 
         )
         turns = tutor_chat.recent(
             [
-                ChatTurn(m.role, m.content, picture_at(m.image_path) if m.image_path else None)
+                ChatTurn(m.role, m.content, picture_at(m.image_path, me) if m.image_path else None)
                 for m in conversation(db, check_id)
             ]
             + [ChatTurn("user", message, attached)]
@@ -852,7 +891,7 @@ def create_app(settings: Settings | None = None, provider: LLMProvider | None = 
                 return
             # Its own session: the request's one may be closed by the time the
             # answer has finished streaming.
-            with Session(engine) as later:
+            with OwnedSession(engine, me) as later:
                 later.add(
                     ChatMessage(
                         check_id=check_id,
@@ -882,7 +921,7 @@ def create_app(settings: Settings | None = None, provider: LLMProvider | None = 
     add_error_routes(app, Db, auth)
     add_search_routes(app, Db, auth)
     add_notebook_routes(app, Db, auth, settings.data_dir / "notebooks")
-    add_asset_routes(app, auth, settings.data_dir / "assets")
+    add_asset_routes(app, Me, settings.data_dir / "assets")
     add_practice_routes(
         app,
         Db,
@@ -896,6 +935,13 @@ def create_app(settings: Settings | None = None, provider: LLMProvider | None = 
             one_at_a_time=one_at_a_time,
         ),
     )
+    if settings.accounts_enabled:
+        add_account_routes(
+            app,
+            Annotated[AuthSession, Depends(require_session)],
+            engine,
+            mailer or smtp_mailer(settings),
+        )
     return app
 
 
