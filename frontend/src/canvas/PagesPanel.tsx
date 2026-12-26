@@ -1,8 +1,9 @@
 import { useLiveQuery } from "dexie-react-hooks";
-import { useEffect, useRef } from "react";
-import { db, isPhoto, loadPages, loadStrokes, type Page } from "../db";
+import { useEffect, useId, useRef } from "react";
+import { db, isPhoto, loadPages, loadStrokes, type Page, type Photo } from "../db";
+import { deletePage, movePage } from "../library/actions";
 import { outlinePoints, svgPath } from "../strokes/outline";
-import { drawPhoto, inOrder } from "./photos";
+import { drawPhoto, layered } from "./photos";
 import { loadPicture } from "./pictures";
 import { BACKGROUND_COLOR, backgroundLines, PAGE_H, PAGE_W } from "./view";
 
@@ -16,7 +17,7 @@ export function Thumbnail({ page, width = THUMB_W }: { page: Page; width?: numbe
     let cancelled = false;
     const draw = async () => {
       const [strokes, picture] = await Promise.all([loadStrokes(page.id), page.asset_id ? loadPicture(page.asset_id) : null]);
-      const photos = inOrder((await db.cells.where("page_id").equals(page.id).toArray()).filter(isPhoto));
+      const photos = (await db.cells.where("page_id").equals(page.id).toArray()).filter(isPhoto);
       const bitmaps = await Promise.all(photos.map((p) => loadPicture(p.picture.asset_id)));
       if (cancelled) return;
       const dpr = window.devicePixelRatio || 1;
@@ -37,8 +38,19 @@ export function Thumbnail({ page, width = THUMB_W }: { page: Page; width?: numbe
       ctx.stroke();
       ctx.imageSmoothingQuality = "high"; // a page shrunk ten times over
       if (picture) ctx.drawImage(picture, 0, 0, PAGE_W, PAGE_H);
-      bitmaps.forEach((bitmap, i) => bitmap && drawPhoto(ctx, photos[i], bitmap));
-      for (const stroke of strokes) {
+      const put = (photo: Photo) => {
+        const bitmap = bitmaps[photos.indexOf(photo)];
+        ctx.globalAlpha = 1;
+        if (bitmap) drawPhoto(ctx, photo, bitmap);
+      };
+      const { under, over } = layered(photos, strokes, (s) => s.created_at);
+      under.forEach(put);
+      for (const item of over) {
+        if ("photo" in item) {
+          put(item.photo);
+          continue;
+        }
+        const { stroke } = item;
         const highlighter = stroke.tool === "highlighter";
         ctx.globalAlpha = highlighter ? 0.35 : 1;
         ctx.fillStyle = stroke.color;
@@ -63,13 +75,18 @@ export function Thumbnail({ page, width = THUMB_W }: { page: Page; width?: numbe
 }
 
 /** Side panel with every page of the notebook small: tap one to go there. */
-export function PagesPanel({ notebookId, current, onGo, onClose }: {
+export function PagesPanel({ notebookId, current, readOnly, onGo, onError, onClose }: {
   notebookId: string;
   current: number;
+  /** An archived notebook: its pages are looked at, not arranged. */
+  readOnly: boolean;
   onGo: (index: number) => void;
+  onError: (message: string) => void;
   onClose: () => void;
 }) {
   const pages = useLiveQuery(() => loadPages(notebookId), [notebookId]) ?? [];
+  const prefix = useId();
+  const guard = (action: Promise<unknown>) => void action.catch(() => onError("No se pudo cambiar la página."));
   const here = useRef<HTMLLIElement>(null);
   // Open on the page you are on, not at the top of a long notebook.
   useEffect(() => {
@@ -90,6 +107,25 @@ export function PagesPanel({ notebookId, current, onGo, onClose }: {
               <Thumbnail page={page} />
               <span>{index + 1}</span>
             </button>
+            {!readOnly && (
+              <>
+                <button type="button" className="more" aria-label={`Opciones de la página ${index + 1}`} popoverTarget={`${prefix}${page.id}`}>⋯</button>
+                <div id={`${prefix}${page.id}`} popover="auto" className="menu sheet">
+                  <p>Página {index + 1}</p>
+                  <button type="button" disabled={index === 0} popoverTarget={`${prefix}${page.id}`} popoverTargetAction="hide" onClick={() => guard(movePage(page.id, -1))}>Mover antes</button>
+                  <button type="button" disabled={index === pages.length - 1} popoverTarget={`${prefix}${page.id}`} popoverTargetAction="hide" onClick={() => guard(movePage(page.id, 1))}>Mover después</button>
+                  <button
+                    type="button"
+                    className="danger"
+                    popoverTarget={`${prefix}${page.id}`}
+                    popoverTargetAction="hide"
+                    onClick={() => window.confirm(`¿Borrar la página ${index + 1} con todo lo escrito? No se puede deshacer.`) && guard(deletePage(page.id))}
+                  >
+                    Borrar página…
+                  </button>
+                </div>
+              </>
+            )}
           </li>
         ))}
       </ol>

@@ -75,7 +75,7 @@ El respaldo de un cuaderno es un solo archivo JSON. Tipo en código: `NotebookEx
 | `page` | `asset_id` | Imagen sobre la que se escribe (una página importada). Ocupa toda la hoja. |
 | `page` | `text` | Texto de esa página del PDF, hasta 4000 caracteres. |
 | cada elemento de `pages` | `cells` | Celdas de Python: `id`, `x`, `y`, `w` (unidades de página), `code`, `output` (`ok`, `text`, `images`) y `updated_at`. |
-| cada elemento de `cells` | `picture` | Está solo en las fotos (2026-12-26): `asset_id`, `h` (alto), `crop` (izquierda, arriba, ancho y alto de lo que se ve, como fracciones de la imagen), `angle` (grados, en sentido horario, alrededor de su centro) y `z` (orden; todas bajo la tinta). `x`, `y`, `w` son los de la foto sin girar y `code` va vacío. |
+| cada elemento de `cells` | `picture` | Está solo en las fotos (2026-12-26): `asset_id`, `h` (alto), `crop` (izquierda, arriba, ancho y alto de lo que se ve, como fracciones de la imagen), `angle` (grados, en sentido horario, alrededor de su centro) `z` (orden entre fotos) y, si se mandó al frente, `over`: el momento en que se hizo. Con `over` la foto tapa la tinta con `created_at` menor o igual y queda bajo la posterior; sin él, va bajo toda la tinta. `x`, `y`, `w` son los de la foto sin girar y `code` va vacío. |
 | archivo | `assets` | Solo en el respaldo que se exporta a mano: `{ "<asset_id>": "data:image/jpeg;base64,…" }`. La copia del servidor guarda las imágenes aparte. |
 | archivo | `rev` | Revisión que le puso el servidor (ADR 0016). |
 
@@ -83,7 +83,7 @@ El respaldo de un cuaderno es un solo archivo JSON. Tipo en código: `NotebookEx
 - `background` es `"grid"` (cuadrícula de 5 mm), `"ruled"` (rayado de 8 mm) o `"blank"`.
 - `format_version` del archivo y el de cada trazo son independientes.
 
-**Importar** (desde 2026-11-13): en la biblioteca, cada materia tiene «Importar cuaderno desde un respaldo». El archivo entra como un cuaderno **nuevo**: todos los identificadores se generan de nuevo, así que nunca pisa nada, e importar dos veces el mismo archivo da dos cuadernos. Se valida completo antes de escribir: un archivo dañado no deja nada a medias. El orden de `pages` en el archivo es el orden del cuaderno.
+**Importar** (desde 2026-11-13): en la biblioteca, está en **+ Nuevo → Importar PDF o fotos**. El archivo entra como un cuaderno **nuevo**: todos los identificadores se generan de nuevo, así que nunca pisa nada, e importar dos veces el mismo archivo da dos cuadernos. Se valida completo antes de escribir: un archivo dañado no deja nada a medias. El orden de `pages` en el archivo es el orden del cuaderno.
 
 ## Cambios al formato
 

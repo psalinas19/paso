@@ -41,34 +41,42 @@ Aquí solo se publican los archivos de la app, nunca tus notas: viven en el alma
 
 Tras publicar una versión nueva, el iPad la descarga al abrir la app con internet y la usa a partir de la siguiente vez que la abras (ciérrala del todo desde el selector de apps).
 
+### Biblioteca y Configuración
+
+A la izquierda están tus materias por semestre; toca una para ver sus cuadernos. **+ Nuevo** crea un cuaderno o una materia (ahí mismo eliges o creas el semestre) e importa PDF o fotos. Lo demás (cambiar nombre, color, mover a otra materia, archivar, borrar) está en el **⋯** de cada cosa.
+
+El **engrane**, en la biblioteca y en la barra del cuaderno, abre **Configuración**: gestos, guía rápida, velocidad y gasto de la IA, servidor y respaldo, y la versión instalada.
+
 ### Gestos y atajos de la libreta
 
-- **Deshacer:** toque corto con dos dedos. **Rehacer:** con tres. Si la mano apoyada los dispara, apágalos en **⋯ → Gestos de deshacer**.
+La lista completa, con dibujos, está en **Configuración → Guía rápida**.
+
+- **Deshacer:** toque corto con dos dedos. **Rehacer:** con tres. Si la mano apoyada los dispara, apágalos en **Configuración → Escritura y gestos**.
 - **Lazo:** con algo seleccionado aparecen *Duplicar* y *Borrar*. Las esquinas cambian el tamaño sin deformar; los puntos de los lados estiran en un solo sentido.
 - **Formas:** traza y deja el lápiz quieto un momento: recta, flecha (un tramo con una o dos barbas en la punta), círculo, triángulo o rectángulo. Las rectas casi horizontales, verticales o a 45° quedan exactas.
-- **Páginas:** **⋯ → Páginas…** muestra las miniaturas; toca una para ir a ella.
-- **Garabatear para borrar** viene apagado. Se enciende en **⋯ → Garabatear para borrar**: un zigzag apretado sobre un trazo lo borra. Una raya que tacha no borra nada.
+- **Páginas:** **⋯ → Ver y ordenar las páginas…** muestra las miniaturas; toca una para ir a ella. El **⋯** de cada una la mueve o la borra.
+- **Garabatear para borrar** viene apagado. Se enciende en **Configuración → Escritura y gestos**: un zigzag apretado sobre un trazo lo borra. Una raya que tacha no borra nada.
 - Abajo al centro se ve en qué página vas. La barra recuerda la pluma y el grosor que dejaste.
 
 Estos gestos están probados en computadora, **todavía no en el iPad**.
 
 ### Respaldo de las notas
 
-Con el servidor configurado, los cuadernos se copian solos ([guía](docs/despliegue.md)); la línea bajo el título de la biblioteca dice si falta alguno.
+Con el servidor configurado, los cuadernos se copian solos ([guía](docs/despliegue.md)); la línea al pie de la columna de la biblioteca dice si falta alguno.
 
 Para una copia a mano: en un cuaderno, **⋯** → *Exportar…*. Eliges qué páginas salen, como **PDF**, **PNG** o **SVG** (estos dos, un archivo por página), o sacas el cuaderno completo como JSON (respaldo). Se abre la hoja de compartir de iOS; desde ahí se guarda en Archivos o Nextcloud. El formato del JSON está en [docs/stroke-format.md](docs/stroke-format.md).
 
-Para **restaurar** un respaldo: en la biblioteca, dentro de la materia, toca *Importar apuntes (PDF, fotos) o un respaldo (.json)…* y elige el archivo. Entra como un cuaderno nuevo; nunca pisa uno existente.
+Para **restaurar** un respaldo: en la biblioteca, **+ Nuevo → Importar PDF o fotos**, y elige el archivo `.json`. Entra como un cuaderno nuevo; nunca pisa uno existente.
 
 Instalada en la pantalla de inicio, la app no sufre el borrado a los 7 días que Safari aplica a las páginas web; el riesgo que queda es que iOS reclame espacio si el iPad se llena (según la documentación de WebKit, consultada vía buscador el 2026-11-13). Por eso el respaldo sigue importando.
 
 ### En varios equipos
 
-Abre la misma dirección en la computadora (Chrome, Edge o Safari) y pon la misma dirección del servidor y el mismo token en **⋯ → Ajustes de revisión…**. Tus cuadernos aparecen como «En el servidor» y se descargan al abrirlos.
+Abre la misma dirección en la computadora (Chrome, Edge o Safari) y pon la misma dirección del servidor y el mismo token en **Configuración → Servidor y respaldo**. Tus cuadernos aparecen como «En el servidor» y se descargan al abrirlos.
 
 - Lo que escribes en un equipo llega al otro en unos segundos, si los dos tienen la app abierta y conexión. Sin conexión se sigue escribiendo; al volver, se juntan los cambios de los dos.
 - **Borrar un cuaderno en un equipo no lo borra en los demás.** Es a propósito.
-- Cambiar el nombre de un cuaderno viaja; el de una materia o un semestre, no.
+- Cambiar el nombre de un cuaderno viaja; el de una materia o un semestre, su color, o mover un cuaderno a otra materia, no.
 
 ### Dos hojas y pestañas
 
@@ -76,7 +84,7 @@ Abre la misma dirección en la computadora (Chrome, Edge o Safari) y pon la mism
 
 ### Traer notas de otra app
 
-Expórtalas a **PDF** desde GoodNotes, Notability, OneNote o Samsung Notes e impórtalo dentro de la materia, o en un cuaderno con **⋯ → Agregar PDF o imágenes como hojas…**. Llegan como hojas para escribir encima. La tinta vieja no se puede editar trazo por trazo: los archivos propios de esas apps son cerrados. Máximo 300 páginas por PDF.
+Expórtalas a **PDF** desde GoodNotes, Notability, OneNote o Samsung Notes e impórtalo con **+ Nuevo → Importar PDF o fotos**, o dentro de un cuaderno con **+ → PDF o imágenes como hojas…**. Llegan como hojas para escribir encima. La tinta vieja no se puede editar trazo por trazo: los archivos propios de esas apps son cerrados. Máximo 300 páginas por PDF.
 
 ### Mover algo a otra hoja
 
@@ -84,13 +92,13 @@ Enciérralo con el lazo y arrástralo a la otra hoja. Si no está a la vista, ma
 
 ### Fotos en la hoja
 
-Toca el botón de la **imagen** en la barra (o **⋯ → Agregar foto a esta hoja…**) y elige una o varias. La foto queda debajo de la tinta: puedes escribir encima.
+Toca **+ → Foto…** en la barra y elige una o varias. La foto queda encima de lo que ya había; lo que escribas después queda encima de ella.
 
 - **Seleccionarla:** tócala con un dedo, o con el lazo.
 - **Mover:** arrástrala, con el dedo o el lápiz. **Tamaño:** una esquina conserva la proporción; un lado la estira.
 - **Girar:** arrastra el círculo que sale junto a ella; se detiene sola en los ángulos rectos. *Girar 90°* está en la barra de abajo.
 - **Recortar:** arrastra las esquinas o los lados. No se pierde nada: *Foto completa* la recupera.
-- También *Al frente*, *Al fondo*, *Duplicar* y *Borrar*. Todo se puede deshacer. **Listo**, o tocar fuera, la suelta.
+- *Al frente* la pone encima de lo escrito y de las demás fotos; *Al fondo*, debajo de todo. También *Duplicar* y *Borrar*. Todo se puede deshacer. **Listo**, o tocar fuera, la suelta.
 - Con el lazo puedes mover juntas la foto y la tinta que tiene encima.
 - Sale en PDF, PNG, SVG y en el respaldo, y llega a tus otros equipos.
 
@@ -98,7 +106,7 @@ Una foto que ya habías importado **como hoja** se convierte en una de estas con
 
 ### Celdas de Python
 
-**⋯ → Agregar celda de Python**. Escribe código y toca **Ejecutar** (o Shift + Enter). Las celdas de un cuaderno comparten variables; el resultado y las gráficas de matplotlib quedan guardados bajo el código. Se mueve arrastrando su encabezado y se ensancha desde el borde derecho.
+**+ → Celda de Python**, en la barra. Escribe código y toca **Ejecutar** (o Shift + Enter). Las celdas de un cuaderno comparten variables; el resultado y las gráficas de matplotlib quedan guardados bajo el código. Se mueve arrastrando su encabezado y se ensancha desde el borde derecho.
 
 La primera ejecución necesita internet para bajar Python (unos 13 MB), y la primera vez que importes `numpy`, `matplotlib`, `scipy` o `sympy`, también. Después funciona sin conexión.
 
@@ -226,7 +234,7 @@ En otra terminal:
 cloudflared tunnel --url http://localhost:8000
 ```
 
-El túnel imprime una dirección `https://….trycloudflare.com`. **Cambia en cada arranque.** En la libreta: **⋯ → Ajustes de revisión…**, pega esa dirección y el token, y toca *Probar conexión*.
+El túnel imprime una dirección `https://….trycloudflare.com`. **Cambia en cada arranque.** En la libreta: **Configuración → Servidor y respaldo**, pega esa dirección y el token, y toca *Probar conexión*.
 
 Luego, en un cuaderno: herramienta **lazo**, encierra el desarrollo y toca **Revisar**. Para revisar la hoja entera sin usar el lazo: **⋯ → Revisar la página completa**.
 
@@ -386,13 +394,13 @@ Al final del panel de una revisión, **Exportar a LaTeX** genera un archivo `.te
 
 Cuando la libreta tiene configurado el backend, cada cuaderno se sube solo al servidor, en segundo plano. No cuesta nada.
 
-- En la biblioteca, la línea bajo el título dice si todos tienen copia o cuántos tienen cambios sin subir. **Respaldar ahora** los sube en el momento.
-- **Si el iPad se pierde o Safari borra sus datos:** en la biblioteca, abajo, **Recuperar del servidor → Buscar en el servidor**. Cada cuaderno vuelve con sus revisiones, marcas y chats.
-- Borrar un cuaderno en el iPad no borra la copia del servidor. Para borrarla también, búscala en **Recuperar del servidor** y toca *Borrar*.
+- En la biblioteca, la línea al pie de la columna dice si todos tienen copia o cuántos tienen cambios sin subir. **Respaldar ahora** los sube en el momento.
+- **Si el iPad se pierde o Safari borra sus datos:** **Configuración → Servidor y respaldo → Buscar en el servidor**. Cada cuaderno vuelve con sus revisiones, marcas y chats.
+- Borrar un cuaderno en el iPad no borra la copia del servidor. Para borrarla también, búscala ahí mismo y toca *Borrar*.
 
 ### Archivar un semestre
 
-En la biblioteca, junto al semestre: **Archivar**. Sus cuadernos se suben al servidor, se comprueba que llegaron completos y solo entonces salen del iPad para liberar espacio.
+En la biblioteca, el **⋯** junto al semestre → **Archivar semestre…** Sus cuadernos se suben al servidor, se comprueba que llegaron completos y solo entonces salen del iPad para liberar espacio.
 
 - Siguen en la biblioteca, bajo **Semestres archivados**. Al tocar uno se descarga y se abre **solo para leer** (necesita conexión la primera vez).
 - **Liberar espacio** vuelve a quitar del iPad los que descargaste. **Desarchivar** los trae todos y deja escribir de nuevo.
@@ -405,7 +413,7 @@ Si tocas **Revisar** sin internet (o con el backend apagado), la selección se g
 
 Debajo del costo, el panel dice en qué se fue la espera: «Tardó 9 s: 7 s el modelo, 1 s comprobar, 1 s la conexión».
 
-- Casi todo suele ser **el modelo**. Se le puede pedir que piense menos: en la libreta, **⋯ → Ajustes de revisión… → Velocidad de respuesta**, elige *Equilibrada* o *Rápida*. Responde antes y cuesta menos, pero puede leer o explicar peor; no está medido. *Cuidadosa* es como venía funcionando.
+- Casi todo suele ser **el modelo**. Se le puede pedir que piense menos: **Configuración → Revisión con IA**, elige *Equilibrada* o *Rápida*. Responde antes y cuesta menos, pero puede leer o explicar peor; no está medido. *Cuidadosa* es como venía funcionando.
 - Si lo que pesa es **la conexión**, es el túnel o el wifi.
 
 ### Si la app dice que hay un error y tú crees que no

@@ -242,11 +242,11 @@ export const isUnreachable = (message: string) => /^(No se pudo conectar|Sin con
 /** Why no answer came. The first words matter: a review that could not be sent is kept in the queue (CanvasView). */
 function unreachable(error: unknown): Error {
   if ((error as DOMException)?.name === "TimeoutError") return new Error("El backend tardó demasiado en responder.");
-  return new Error("No se pudo conectar con el backend. ¿Hay internet, y la dirección en Ajustes de revisión es la correcta?");
+  return new Error("No se pudo conectar con el backend. ¿Hay internet, y la dirección en Configuración → Servidor es la correcta?");
 }
 
 async function call<T>(config: BackendConfig, path: string, init: RequestInit = {}): Promise<T> {
-  if (!config.url || !config.token) throw new Error("Falta configurar la dirección del backend y el token en Ajustes de revisión.");
+  if (!config.url || !config.token) throw new Error("Falta conectar el servidor: pon su dirección y el token en Configuración → Servidor.");
   if (!navigator.onLine) throw new Error("Sin conexión: esto necesita internet.");
   const headers: Record<string, string> = { Authorization: `Bearer ${config.token}` };
   if (typeof init.body === "string") {
@@ -290,6 +290,9 @@ async function call<T>(config: BackendConfig, path: string, init: RequestInit = 
   }
   return body as T;
 }
+
+/** What the reviews have cost this month, and the limit the server was given. */
+export const getUsage = (config: BackendConfig) => call<UsageSummary>(config, "/api/usage");
 
 export const checkHealth = (config: BackendConfig) => call<{ ok: boolean }>(config, "/api/health");
 
@@ -547,7 +550,7 @@ export async function streamChat(
   /** Another selection of the page, for the tutor to look at with this question. */
   image?: Blob,
 ): Promise<{ answer: string; cost_usd: number; usage: UsageSummary }> {
-  if (!config.url || !config.token) throw new Error("Falta configurar la dirección del backend y el token en Ajustes de revisión.");
+  if (!config.url || !config.token) throw new Error("Falta conectar el servidor: pon su dirección y el token en Configuración → Servidor.");
   if (!navigator.onLine) throw new Error("Sin conexión: el chat necesita internet.");
   const body = new FormData();
   body.append("message", message);

@@ -4,7 +4,9 @@ import { loadConfig } from "../review/api";
 import { describeNotebookBackup } from "./describe";
 import { BACKUP_EVENT, pendingNotebooks, uploadPending } from "./sync";
 
-/** Under the library's title: whether the notes exist anywhere but on this iPad, and a way to fix it now. */
+const PATIENCE = 20_000;
+
+/** Whether the notes exist anywhere but on this iPad, and a way to fix it now. */
 export function BackupLine({ onError }: { onError(message: string): void }) {
   const [tick, setTick] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -14,9 +16,18 @@ export function BackupLine({ onError }: { onError(message: string): void }) {
     return () => window.removeEventListener(BACKUP_EVENT, changed);
   }, []);
   const pending = useLiveQuery(() => pendingNotebooks(), [tick]);
+  // What was just written goes up by itself in seconds: only what stays behind deserves a warning.
+  const behind = !!pending?.length;
+  const [late, setLate] = useState(false);
+  useEffect(() => {
+    setLate(false);
+    const timer = behind ? setTimeout(() => setLate(true), PATIENCE) : undefined;
+    return () => clearTimeout(timer);
+  }, [behind]);
   if (!pending) return null;
   const config = loadConfig();
   const configured = !!config.url && !!config.token;
+  if (configured && behind && !late && !busy && navigator.onLine) return <p className="backup-line" role="status">Guardando la copia en el servidor…</p>;
   const { tone, text } = describeNotebookBackup(configured, pending.length);
   const now = () => {
     setBusy(true);

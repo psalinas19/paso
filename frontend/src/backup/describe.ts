@@ -4,7 +4,7 @@ import type { BackupState } from "../review/api";
 /** The line under the library's title: are my notes anywhere but this iPad? */
 export function describeNotebookBackup(configured: boolean, pending: number): { tone: "ok" | "warn"; text: string } {
   if (!configured) {
-    return { tone: "warn", text: "Tus notas están solo en este iPad. Configura el servidor en ⋯ → Ajustes de revisión (dentro de un cuaderno) para que se respalden solas." };
+    return { tone: "warn", text: "Tus notas están solo en este iPad. Conecta tu servidor en Configuración para que se respalden solas." };
   }
   if (!pending) return { tone: "ok", text: "Todos tus cuadernos tienen copia en el servidor." };
   return { tone: "warn", text: pending === 1 ? "1 cuaderno tiene cambios sin copia en el servidor." : `${pending} cuadernos tienen cambios sin copia en el servidor.` };

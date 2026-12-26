@@ -1,4 +1,5 @@
 import { useId, type ReactNode } from "react";
+import { GearIcon, Icon, PlusIcon } from "../icons";
 
 export const PEN_COLORS = [
   { name: "Negro", value: "#111111" },
@@ -35,19 +36,56 @@ interface Props {
   onReview(): void;
   /** Draw the graph of the selected equation. */
   onPlot(): void;
-  onBackground(): void;
-  /** Put photos on the page. */
-  onPhoto(): void;
+  onSettings(): void;
   onLibrary(): void;
-  /** Entries of the "more" menu: page and export commands. */
-  menu: { label: string; danger?: boolean; run(): void }[];
+  /** What can be put on the page. */
+  add: MenuGroup[];
+  /** The "more" menu: reviews, pages and export. */
+  menu: MenuGroup[];
 }
 
-function Icon({ children }: { children: ReactNode }) {
+export type MenuItem =
+  | { label: string; danger?: boolean; disabled?: boolean; run(): void }
+  /** One of a few, shown side by side. */
+  | { label: string; choices: readonly { id: string; name: string }[]; value?: string; choose(id: string): void };
+
+/** Commands under a heading. */
+export interface MenuGroup {
+  title?: string;
+  items: MenuItem[];
+}
+
+/** Under the button that opens it. Measured, because the bar moves with the size of its half of the screen. */
+function placeMenu(menu: HTMLElement) {
+  const button = document.querySelector(`[popovertarget="${menu.id}"]`)?.getBoundingClientRect();
+  if (!button) return;
+  const right = Math.max(8, window.innerWidth - button.right);
+  Object.assign(menu.style, { inset: `${button.bottom + 10}px ${right}px auto auto`, maxWidth: `${window.innerWidth - right - 8}px`, transform: "none" });
+}
+
+/** Native popover: opens and closes with no state of ours, and closes on a tap outside. */
+function Menu({ id, groups }: { id: string; groups: MenuGroup[] }) {
   return (
-    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      {children}
-    </svg>
+    <div id={id} popover="auto" className="menu" onBeforeToggle={(e) => e.newState === "open" && placeMenu(e.currentTarget)}>
+      {groups.map((group, g) => (
+        <div key={g} role="group" aria-label={group.title}>
+          {group.title && <p>{group.title}</p>}
+          {group.items.map((item) =>
+            "choices" in item ? (
+              <div key={item.label} className="choice" role="group" aria-label={item.label}>
+                {item.choices.map((c) => (
+                  <button key={c.id} type="button" aria-pressed={c.id === item.value} onClick={() => item.choose(c.id)}>{c.name}</button>
+                ))}
+              </div>
+            ) : (
+              <button key={item.label} type="button" className={item.danger ? "danger" : undefined} disabled={item.disabled} popoverTarget={id} popoverTargetAction="hide" onClick={item.run}>
+                {item.label}
+              </button>
+            ),
+          )}
+        </div>
+      ))}
+    </div>
   );
 }
 
@@ -60,7 +98,7 @@ function Button(props: { label: string; pressed?: boolean; disabled?: boolean; o
 }
 
 export function Toolbar(p: Props) {
-  const menu = useId(); // two notebooks can be on screen at once
+  const menu = useId(), add = useId(); // two notebooks can be on screen at once
   return (
     <div className="toolbar" role="toolbar" aria-label="Herramientas">
       <Button label="Biblioteca: materias y cuadernos" onClick={p.onLibrary}>
@@ -142,22 +180,11 @@ export function Toolbar(p: Props) {
             </Icon>
           </Button>
           <span className="sep" />
-          <Button label="Agregar foto" onClick={p.onPhoto}>
-            <Icon>
-              <rect x="3" y="5" width="18" height="14" rx="2" />
-              <circle cx="8.5" cy="10" r="1.6" />
-              <path d="M4 17l5-4 3 2.5 4-4.5 5 5" />
-            </Icon>
-          </Button>
-          <Button label="Cambiar fondo: cuadrícula, rayado o blanco" onClick={p.onBackground}>
-            <Icon>
-              <rect x="4" y="4" width="16" height="16" rx="2" />
-              <path d="M4 10h16M4 15h16M10 4v16M15 4v16" />
-            </Icon>
-          </Button>
+          <button type="button" className="tool" aria-label="Agregar: foto, PDF o Python" title="Agregar: foto, PDF o Python" popoverTarget={add}><PlusIcon /></button>
+          <Menu id={add} groups={p.add} />
         </>
       )}
-      {/* Native popover: opens and closes with no state of ours, and closes on a tap outside. */}
+      <Button label="Configuración" onClick={p.onSettings}><GearIcon /></Button>
       <button type="button" className="tool" aria-label="Más: exportar y páginas" title="Más: exportar y páginas" popoverTarget={menu}>
         <Icon>
           <circle cx="5" cy="12" r="1.2" />
@@ -165,15 +192,7 @@ export function Toolbar(p: Props) {
           <circle cx="19" cy="12" r="1.2" />
         </Icon>
       </button>
-      <div id={menu} popover="auto" className="menu">
-        {/* Keyed by position: some labels change when tapped (on/off settings), and a
-            button that is replaced mid-tap never gets to close the menu. */}
-        {p.menu.map((item, index) => (
-          <button key={index} type="button" className={item.danger ? "danger" : undefined} popoverTarget={menu} popoverTargetAction="hide" onClick={item.run}>
-            {item.label}
-          </button>
-        ))}
-      </div>
+      <Menu id={menu} groups={p.menu} />
     </div>
   );
 }

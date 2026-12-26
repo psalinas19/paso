@@ -7,7 +7,9 @@
 
 **Una foto es una `Cell` con `picture`**, no una tabla nueva. Mezcla entre equipos, borrado, archivo, respaldo y exportación ya sabían tratar celdas. A cambio, todo lo que sea solo de Python filtra las que tienen `picture`.
 
-**La dibuja el lienzo, debajo de la tinta**, no la capa HTML de las celdas: así se escribe encima, entra en la imagen que se manda a revisar y se selecciona con el mismo lazo. Una foto nunca tapa lo escrito; *Al frente* y *Al fondo* ordenan fotos entre sí.
+**La dibuja el lienzo**, junto con la tinta y no la capa HTML de las celdas: así se escribe encima, entra en la imagen que se manda a revisar y se selecciona con el mismo lazo.
+
+**Al frente y al fondo cuentan la tinta** (cambiado el mismo día, tras probarlo en el iPad: antes solo ordenaban fotos entre sí y parecía que no hacían nada). *Al frente* guarda el momento (`over`): la foto tapa lo escrito hasta entonces, y lo que se escribe después queda encima. Sin eso, el lápiz desaparecería detrás de la foto. Una foto nueva entra al frente, como en las demás apps; las que ya existían siguen bajo la tinta hasta que se les diga otra cosa.
 
 **Recortar no destruye.** Se guarda qué fracción se ve. La imagen original queda entera, y duplicar una foto no la duplica.
 

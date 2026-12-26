@@ -2,7 +2,7 @@ import "fake-indexeddb/auto";
 import { beforeEach, expect, test } from "vitest";
 import { db, loadPages, loadStrokes } from "../db";
 import type { Stroke } from "../strokes/format";
-import { createNotebook, createSemester, createSubject, deleteNotebook, deletePage, deleteSemester, moveNotebook, movePage } from "./actions";
+import { createNotebook, createSemester, createSubject, deleteNotebook, deletePage, deleteSemester, fileNotebook, moveNotebook, movePage } from "./actions";
 
 const stroke = (pageId: string, n: number): Stroke => ({
   format_version: 1, id: `${pageId}-${n}`, page_id: pageId, tool: "pen", color: "#111111", size: 1.8,
@@ -83,4 +83,14 @@ test("deleting pages never leaves a notebook without one", async () => {
   await deletePage(first.id); // the last page is emptied, not removed
   expect(await loadPages(general)).toHaveLength(1);
   expect(await loadStrokes(first.id)).toHaveLength(0);
+});
+
+test("a notebook filed under another subject goes after the ones it has", async () => {
+  const { semesterId, general, tareas } = await subjectWithTwoNotebooks();
+  const other = await createSubject(semesterId, "Circuitos", "circuitos1");
+  await fileNotebook(general, other);
+  const there = (await db.notebooks.where("subject_id").equals(other).sortBy("position")).map((n) => n.id);
+  expect(there).toHaveLength(2);
+  expect(there[1]).toBe(general);
+  expect((await db.notebooks.get(tareas))!.subject_id).not.toBe(other);
 });

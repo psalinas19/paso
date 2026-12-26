@@ -14,7 +14,7 @@ import { boxOf, fractionInside, hitsStroke, inBox, unionBox, type Box, type XY }
 import { outlinePoints, svgPath } from "../strokes/outline";
 import { adjustShape, recognizeShape, shapePoints, type Shape } from "../strokes/shapes";
 import { handlesOf, isScribble, scaleFactors, scribbleTargets, tapCommand, type Axes } from "./gestures";
-import { draggedAngle, drawPhoto, inLasso, inOrder, photoAt, photoBox, transformed, withAngle } from "./photos";
+import { draggedAngle, drawPhoto, inLasso, inOrder, layered, overCopies, photoAt, photoBox, stacked, transformed, withAngle } from "./photos";
 import { landing, shifted, strayInk } from "./landing";
 import { loadPicture, pictureOf } from "./pictures";
 import { BACKGROUND_COLOR, BACKGROUND_LINE_WIDTH, backgroundLines, clampView, fitWidth, PAGE_H, PAGE_W, toPage, viewAtPage, zoomAt, type View } from "./view";
@@ -166,6 +166,8 @@ function drawMark(ctx: CanvasRenderingContext2D, placed: PlacedMark) {
 }
 
 const thinningOf = (tool: string) => (tool === "highlighter" ? 0 : 0.3);
+
+const writtenAt = (d: Drawn) => d.stroke.created_at;
 
 function makeDrawn(stroke: Stroke): Drawn {
   return {
@@ -352,7 +354,7 @@ export class NotebookCanvas {
     if (!sel) return;
     const now = Date.now(), top = Math.max(0, ...this.photos.map((p) => p.picture.z));
     const photos = inOrder(sel.photos).map((p, i): Photo => ({
-      ...p, id: crypto.randomUUID(), x: p.x + DUPLICATE_OFFSET, y: p.y + DUPLICATE_OFFSET, picture: { ...p.picture, z: top + 1 + i },
+      ...p, id: crypto.randomUUID(), x: p.x + DUPLICATE_OFFSET, y: p.y + DUPLICATE_OFFSET, picture: { ...p.picture, z: top + 1 + i, ...overCopies(p, sel.items.map((d) => d.stroke), now) },
     }));
     const copies = sel.items.map((d, i): Stroke => ({
       ...d.stroke,
@@ -419,12 +421,11 @@ export class NotebookCanvas {
     return this.photos.filter((p) => p.page_id === id);
   }
 
-  /** Put a new photo on its page, on top of the others and selected, ready to be moved. */
+  /** Put a new photo on its page, on top of everything and selected, ready to be moved. */
   addPhoto(photo: Photo) {
     const page = this.pages.findIndex((p) => p.page.id === photo.page_id);
     if (page < 0) return;
-    const top = Math.max(0, ...this.photos.map((p) => p.picture.z));
-    const added = { ...photo, picture: { ...photo.picture, z: top + 1 } };
+    const added = stacked(photo, 1, this.photosOn(page), Date.now());
     this.commit({ before: [], after: [], photos: { before: [], after: [added] } });
     this.reselect({ page, loose: true }, [], [added]);
     this.growIfLastHasInk();
@@ -443,10 +444,9 @@ export class NotebookCanvas {
     this.changePhoto((p) => withAngle(p, p.picture.angle + 90));
   }
 
-  /** Over (1) or under (-1) every other photo. All of them stay under the ink. */
+  /** Over (1) or under (-1) everything else on its page, ink included. */
   stackPhoto(to: 1 | -1) {
-    const all = this.photos.map((p) => p.picture.z);
-    this.changePhoto((p) => ({ ...p, picture: { ...p.picture, z: to > 0 ? Math.max(...all) + 1 : Math.min(...all) - 1 } }));
+    this.changePhoto((p) => stacked(p, to, this.photos.filter((o) => o.page_id === p.page_id && o.id !== p.id), Date.now()));
   }
 
   deselect() {
@@ -504,13 +504,12 @@ export class NotebookCanvas {
     return top - KNOB > 90 ? [x, top - KNOB] : [x, bottom + KNOB];
   }
 
-  /** Grid -> ruled -> blank, for the page at the centre of the screen. */
-  cycleBackground() {
+  /** The paper of the page at the centre of the screen. */
+  setBackground(background: Page["background"]) {
     const p = this.pages[this.pageAt(toPage(this.view, 0, this.host.clientHeight / 2)[1])];
     if (!p) return;
-    const order: Page["background"][] = ["grid", "ruled", "blank"];
-    p.page = { ...p.page, background: order[(order.indexOf(p.page.background) + 1) % 3] };
-    db.pages.update(p.page.id, { background: p.page.background }).catch(() => this.events.onError("No se pudo guardar el fondo."));
+    p.page = { ...p.page, background };
+    db.pages.update(p.page.id, { background }).catch(() => this.events.onError("No se pudo guardar el fondo."));
     this.invalidate();
     this.tellPages();
   }
@@ -613,8 +612,16 @@ export class NotebookCanvas {
     const image = Promise.all([asset_id ? loadPicture(asset_id) : null, ...photos.map((p) => loadPicture(p.picture.asset_id))]).then(([picture, ...bitmaps]) => {
       // The printed page too: what was written on it answers what it says.
       if (picture) ctx.drawImage(picture, 0, 0, PAGE_W, PAGE_H);
-      bitmaps.forEach((bitmap, i) => bitmap && drawPhoto(ctx, photos[i], bitmap));
-      for (const d of items) paint(ctx, d.path, d.stroke.color, d.stroke.tool);
+      const put = (photo: Photo) => {
+        const bitmap = bitmaps[photos.indexOf(photo)];
+        if (bitmap) drawPhoto(ctx, photo, bitmap);
+      };
+      const { under, over } = layered(photos, items, writtenAt);
+      under.forEach(put);
+      for (const item of over) {
+        if ("photo" in item) put(item.photo);
+        else paint(ctx, item.stroke.path, item.stroke.stroke.color, item.stroke.stroke.tool);
+      }
       return new Promise<Blob>((resolve, reject) =>
         canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error("No se pudo crear la imagen."))), "image/png"),
       );
@@ -771,8 +778,14 @@ export class NotebookCanvas {
       drawBackground(ctx, p.page.background);
       const picture = p.page.asset_id && pictureOf(p.page.asset_id, () => !this.disposed && this.invalidate());
       if (picture) ctx.drawImage(picture, 0, 0, PAGE_W, PAGE_H);
-      this.drawPhotos(ctx, this.photosOn(i).filter((photo) => !this.hidden.has(photo.id)));
-      for (const d of p.drawn) {
+      const { under, over } = layered(this.photosOn(i).filter((photo) => !this.hidden.has(photo.id)), p.drawn, writtenAt);
+      this.drawPhotos(ctx, under);
+      for (const item of over) {
+        if ("photo" in item) {
+          this.drawPhotos(ctx, [item.photo]);
+          continue;
+        }
+        const d = item.stroke;
         // Skip strokes outside the screen: zoomed in, most of the page is not drawn.
         if (d.box[2] < x0 || d.box[0] > x1 || d.box[3] < y0 - top || d.box[1] > y1 - top) continue;
         if (!this.hidden.has(d.stroke.id)) paint(ctx, d.path, d.stroke.color, d.stroke.tool);

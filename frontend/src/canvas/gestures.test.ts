@@ -43,12 +43,12 @@ test("a selection has four proportional corners and four edge handles", () => {
 });
 
 test("stored tool preferences survive garbage", () => {
-  expect(parsePrefs('{"active":"highlighter","pen":2,"size":0,"gestures":false}', 4, 3)).toEqual({ active: "highlighter", pen: 2, size: 0, gestures: false, scribble: false });
-  expect(parsePrefs(null, 4, 3)).toEqual({ active: "pen", pen: 0, size: 1, gestures: true, scribble: false });
+  expect(parsePrefs('{"active":"highlighter","pen":2,"size":0,"gestures":false}', 4, 3)).toEqual({ active: "highlighter", pen: 2, size: 0, gestures: false, scribble: false, background: "grid" });
+  expect(parsePrefs(null, 4, 3)).toEqual({ active: "pen", pen: 0, size: 1, gestures: true, scribble: false, background: "grid" });
   expect(parsePrefs('{"scribble":true}', 4, 3).scribble).toBe(true); // off unless turned on
   expect(parsePrefs("not json", 4, 3).pen).toBe(0);
   // A colour that no longer exists, or the momentary eraser, falls back to defaults.
-  expect(parsePrefs('{"active":"eraser","pen":9,"size":-1}', 4, 3)).toEqual({ active: "pen", pen: 0, size: 1, gestures: true, scribble: false });
+  expect(parsePrefs('{"active":"eraser","pen":9,"size":-1}', 4, 3)).toEqual({ active: "pen", pen: 0, size: 1, gestures: true, scribble: false, background: "grid" });
 });
 
 /** A horizontal zigzag: `passes` strokes back and forth between x0 and x1, drifting down. */

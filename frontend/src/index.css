@@ -153,6 +153,24 @@ body {
   background: #dfe6f5;
 }
 
+.menu p {
+  margin: 8px 16px 4px;
+  color: #667085;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.menu > div + div {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid #edf0f5;
+}
+
+.menu button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
 .menu button.danger,
 .library button.quiet.danger {
   color: #b42318;
@@ -609,52 +627,7 @@ html:has(.library) body {
   font-size: 17px;
 }
 
-.library section > h2 {
-  margin-bottom: 12px;
-}
-
-.subjects {
-  display: grid;
-  gap: 16px;
-  margin-top: 12px;
-}
-
 /* --- notebooks as covers ------------------------------------------------ */
-
-.shelf {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 20px 16px;
-  margin: 14px 0 4px;
-  padding: 0;
-  list-style: none;
-}
-
-.shelf li {
-  position: relative;
-  display: block;
-  width: 148px;
-  border: 0;
-}
-
-.library button.cover {
-  display: grid;
-  justify-items: center;
-  gap: 6px;
-  width: 100%;
-  min-height: 0;
-  padding: 8px;
-  border-radius: 12px;
-  background: transparent;
-  color: #1f2a44;
-  transition: transform 0.08s, background 0.08s;
-}
-
-/* Pressing a cover visibly pushes it: the answer to "can I tap this?". */
-.library button.cover:active {
-  transform: scale(0.96);
-  background: #dfe6f5;
-}
 
 .cover canvas,
 .cover .blank {
@@ -665,7 +638,7 @@ html:has(.library) body {
   border-radius: 6px;
   background: #fff;
   /* A page with a spine on the left, so it reads as a notebook and not as a picture. */
-  border-left: 6px solid #1f2a44;
+  border-left: 6px solid var(--spine, #1f2a44);
   box-shadow: 0 1px 2px rgb(0 0 0 / 0.2), 0 4px 10px rgb(0 0 0 / 0.12);
 }
 
@@ -678,41 +651,6 @@ html:has(.library) body {
 .cover small {
   color: #667085;
   font-size: 13px;
-}
-
-.cover.new .blank {
-  display: grid;
-  place-items: center;
-  border: 2px dashed #b9c0cf;
-  background: transparent;
-  box-shadow: none;
-  color: #667085;
-  font-size: 44px;
-  font-weight: 300;
-}
-
-.cover.new strong {
-  color: #475467;
-  font-weight: 500;
-}
-
-/* The "more" button sits on the cover's corner, with a full-size touch target. */
-.shelf .more {
-  position: absolute;
-  top: 2px;
-  right: 2px;
-  min-width: 44px;
-  padding: 0;
-  border-radius: 50%;
-  background: rgb(255 255 255 / 0.92);
-  box-shadow: 0 1px 3px rgb(0 0 0 / 0.2);
-  font-size: 20px;
-  font-weight: 700;
-}
-
-.library button.more {
-  font-size: 20px;
-  font-weight: 700;
 }
 
 /* Options for one thing, in the middle of the screen, titled with its name. */
@@ -731,46 +669,6 @@ html:has(.library) body {
   color: #667085;
   font-size: 14px;
   font-weight: 600;
-}
-
-.library .menu button {
-  background: transparent;
-  color: #1f2a44;
-  border-radius: 10px;
-}
-
-.library .menu button.danger {
-  color: #b42318;
-}
-
-.subject {
-  padding: 16px;
-  border-radius: 14px;
-  background: #fff;
-  box-shadow: 0 1px 3px rgb(0 0 0 / 0.12);
-}
-
-.subject.new {
-  background: transparent;
-  box-shadow: none;
-  border: 1.5px dashed #b9c0cf;
-}
-
-.subject.new h3 {
-  margin-bottom: 12px;
-}
-
-.subject ul {
-  margin: 12px 0;
-  padding: 0;
-  list-style: none;
-}
-
-.subject li {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  border-top: 1px solid #edf0f5;
 }
 
 .library button {
@@ -796,42 +694,9 @@ html:has(.library) body {
   color: #475467;
 }
 
-.library button.open {
-  flex: 1;
-  background: transparent;
-  color: #1f2a44;
-  font-size: 16px;
-  font-weight: 600;
-  text-align: left;
-  overflow-wrap: anywhere;
-}
-
 .library :is(button, input, select):focus-visible {
   outline: 2px solid #1d4ed8;
   outline-offset: 1px;
-}
-
-.add {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.add :is(input, select) {
-  flex: 1 1 160px;
-  min-width: 0;
-  min-height: 44px;
-  box-sizing: border-box;
-  padding: 0 12px;
-  border: 1px solid #c5ccd9;
-  border-radius: 10px;
-  background: #fff;
-  color: inherit;
-  font: inherit;
-  font-size: 16px; /* below 16px iOS zooms the page when the field is focused */
-  /* Text fields need selection back on; the app turns it off everywhere else. */
-  user-select: text;
-  -webkit-user-select: text;
 }
 
 .banner {
@@ -852,23 +717,6 @@ html:has(.library) body {
 
 .banner-error {
   background: #9b1c1c;
-}
-
-/* A file picker dressed as a link: the real input stays in the label so a tap opens it. */
-.import {
-  display: block;
-  margin-top: 10px;
-  color: #1d4ed8;
-  font-size: 14px;
-  text-decoration: underline;
-  cursor: pointer;
-}
-
-.import input {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  opacity: 0;
 }
 
 /* --- page thumbnails ---------------------------------------------------- */
@@ -1146,15 +994,6 @@ html:has(.library) body {
 }
 
 /* --- error bank ----------------------------------------------------------- */
-
-.library header.top {
-  margin-bottom: 24px;
-}
-
-.library header.top h1 {
-  flex: 1;
-  margin: 0;
-}
 
 .errors > header {
   gap: 12px;
@@ -1614,63 +1453,9 @@ html:has(.library) body {
   text-align: left;
 }
 
-/* --- backups and archived semesters ----------------------------------------- */
-
-.backup-line {
-  margin: -12px auto 24px;
-  padding: 8px 12px;
-  border-radius: 10px;
-  font-size: 15px;
-}
-
-.backup-line.ok {
-  color: #475467;
-  padding-left: 0;
-}
-
-.backup-line.warn {
-  background: #fffaf2;
-  border: 1px solid #f1d9b5;
-  color: #7a4a06;
-}
-
-.library .backup-line button.quiet {
-  min-height: 36px;
-  color: inherit;
-  text-decoration: underline;
-}
-
 .banner.readonly {
   top: auto;
   bottom: calc(44px + env(safe-area-inset-bottom));
-}
-
-.library .archived .subject small {
-  padding: 0 10px;
-  white-space: nowrap;
-}
-
-.library .lost {
-  display: grid;
-  gap: 8px;
-  margin: 12px 0 0;
-  padding: 0;
-  list-style: none;
-}
-
-.library .lost li {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 10px 14px;
-  border-radius: 12px;
-  background: #fff;
-  box-shadow: 0 1px 3px rgb(0 0 0 / 0.12);
-}
-
-.library .lost li span {
-  flex: 1;
-  overflow-wrap: anywhere;
 }
 
 /* A selection sent along with a question. */
@@ -1691,20 +1476,6 @@ html:has(.library) body {
   display: block;
   margin-top: 4px;
   opacity: 0.75;
-}
-
-.library .menu.sheet label {
-  display: grid;
-  gap: 4px;
-  padding: 8px 14px;
-  color: #475467;
-  font-size: 14px;
-}
-
-.library .menu.sheet select {
-  min-height: 44px;
-  font: inherit;
-  font-size: 16px;
 }
 
 /* Above the question box, on a line of its own: beside it, it squeezed the text out. */
@@ -2101,17 +1872,6 @@ html:has(.library) body {
   }
 }
 
-.library .how {
-  margin-top: 8px;
-  color: #475467;
-  font-size: 14px;
-}
-
-.library .how summary {
-  min-height: 32px;
-  cursor: pointer;
-}
-
 /* --- photos on the page ------------------------------------------------------ */
 
 .photo-bar {
@@ -2211,3 +1971,786 @@ html:has(.library) body {
 .crop-grip:is(.nw, .w, .sw) { left: 0; }
 .crop-grip:is(.ne, .e, .se) { left: 100%; }
 .crop-grip:is(.n, .s) { left: 50%; }
+
+/* --- pick one of a few ------------------------------------------------------- */
+
+.choice {
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 11px;
+  background: #edf0f5;
+}
+
+.menu .choice {
+  margin: 4px 10px;
+  padding: 3px;
+  border: 0;
+}
+
+.choice button {
+  flex: 1;
+  width: auto;
+  min-height: 38px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: #475467;
+  font: inherit;
+  font-size: 15px;
+  text-align: center;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.choice button[aria-pressed="true"] {
+  background: #fff;
+  color: #1f2a44;
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.18);
+}
+
+/* --- the library: subjects at the side, their notebooks beside them ---------- */
+
+.home {
+  display: grid;
+  grid-template-columns: 290px minmax(0, 1fr);
+  height: 100dvh;
+  color: #1f2a44;
+}
+
+.home > aside,
+.home > .desk {
+  box-sizing: border-box;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.home > aside {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: calc(16px + var(--safe-top)) 14px calc(16px + env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left));
+  background: #f6f4ef;
+  border-right: 1px solid #dcd8ce;
+}
+
+.home > .desk {
+  padding: calc(16px + var(--safe-top)) max(28px, env(safe-area-inset-right)) 48px 28px;
+}
+
+.home button {
+  border: 0;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+
+.home button:focus-visible {
+  outline: 2px solid #1d4ed8;
+  outline-offset: 1px;
+}
+
+.home aside > header,
+.home .desk > header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 48px;
+}
+
+.home h1 {
+  flex: 1;
+  margin: 0 0 0 10px;
+  font-size: 26px;
+}
+
+.home .desk > header h2 {
+  margin: 0;
+  font-size: 26px;
+  overflow-wrap: anywhere;
+}
+
+.home .gap {
+  flex: 1;
+}
+
+.home .round,
+.home .more {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: #475467;
+}
+
+.home .more {
+  font-size: 20px;
+  font-weight: 700;
+}
+
+.home :is(.round, .more):active {
+  background: #e3e7ef;
+}
+
+.home button.place {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 44px;
+  padding: 0 12px;
+  border-radius: 10px;
+  background: transparent;
+  font-size: 16px;
+  text-align: left;
+}
+
+.place > svg {
+  flex: none;
+  color: #475467;
+}
+
+.place > i,
+.home h3 i {
+  flex: none;
+  box-sizing: border-box;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+}
+
+/* As wide as an icon, so the names line up. */
+.place > i {
+  margin: 0 5px;
+}
+
+.place > span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.place > small {
+  color: #667085;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+
+.home button.place[aria-current="page"] {
+  background: #dfe6f5;
+  font-weight: 600;
+}
+
+.home aside nav {
+  flex: 1;
+  margin-top: 14px;
+}
+
+.home aside h2,
+.home aside summary {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  margin: 10px 0 0;
+  padding-left: 12px;
+  color: #667085;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.home aside h2 > span {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+
+.home aside summary {
+  display: list-item;
+  align-content: center;
+  cursor: pointer;
+}
+
+.home button.new,
+.home button.soft {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 0 18px;
+  border-radius: 999px;
+  background: #1f2a44;
+  color: #fff;
+  font-size: 16px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.home button.new:has(svg) {
+  padding-left: 12px;
+}
+
+.home button.soft {
+  background: #fff;
+  color: #1f2a44;
+}
+
+.home button.soft:disabled {
+  opacity: 0.4;
+}
+
+.home .menu button {
+  color: #1f2a44;
+}
+
+.home .menu button.danger {
+  color: #b42318;
+}
+
+/* Under the button that opens it. */
+.menu.corner {
+  inset: calc(68px + var(--safe-top)) max(28px, env(safe-area-inset-right)) auto auto;
+  transform: none;
+  min-width: 220px;
+}
+
+.menu.sheet label {
+  display: grid;
+  gap: 4px;
+  padding: 8px 16px;
+  color: #475467;
+  font-size: 14px;
+}
+
+.menu.sheet select {
+  min-height: 44px;
+  padding: 0 8px;
+  border: 1px solid #c5ccd9;
+  border-radius: 10px;
+  background: #fff;
+  color: #1f2a44;
+  font: inherit;
+  font-size: 16px;
+}
+
+.home .menu .colors {
+  display: flex;
+  gap: 2px;
+  padding: 4px 10px;
+  border: 0;
+}
+
+.home .menu .colors button {
+  width: 40px;
+  min-height: 40px;
+  padding: 0;
+  border: 7px solid #fff;
+  border-radius: 50%;
+}
+
+.home .menu .colors button[aria-pressed="true"] {
+  border-width: 4px;
+  outline: 2px solid #1f2a44;
+  outline-offset: -3px;
+}
+
+.home section {
+  margin-top: 22px;
+}
+
+.home h3 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  font-size: 18px;
+}
+
+.home h3 button {
+  min-height: 44px;
+  padding: 0;
+  background: transparent;
+  font-weight: 600;
+  text-align: left;
+}
+
+.shelf {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(148px, 1fr));
+  gap: 22px 12px;
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.shelf li {
+  position: relative;
+  width: 148px;
+}
+
+.home button.cover {
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 8px;
+  border-radius: 12px;
+  background: transparent;
+  transition: transform 0.08s, background 0.08s;
+}
+
+/* Pressing a cover visibly pushes it: the answer to "can I tap this?". */
+.home button.cover:active {
+  transform: scale(0.96);
+  background: #dfe6f5;
+}
+
+/* On the corner of what it belongs to, with a full-size touch target. */
+:is(.shelf, .pages) .more {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  background: rgb(255 255 255 / 0.92);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.2);
+}
+
+.home .empty {
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+  margin-top: 18dvh;
+  color: #667085;
+  text-align: center;
+}
+
+/* Half a screen, or a phone: the subjects go above the notebooks. */
+@media (max-width: 640px) {
+  .home {
+    display: block;
+    overflow-y: auto;
+  }
+
+  .home > aside,
+  .home > .desk {
+    overflow: visible;
+  }
+
+  .home > aside {
+    border-right: 0;
+    border-bottom: 1px solid #dcd8ce;
+  }
+
+  .home > .desk {
+    padding-top: 16px;
+  }
+
+  .menu.corner {
+    inset: 50% auto auto 50%;
+    transform: translate(-50%, -50%);
+  }
+}
+
+@media (min-width: 641px) and (max-width: 860px) {
+  .home {
+    grid-template-columns: 240px minmax(0, 1fr);
+  }
+
+  .home > .desk {
+    padding-inline: 18px;
+  }
+}
+
+/* Whether the notes exist anywhere but here. */
+.backup-line {
+  margin: 12px 0 0;
+  padding: 0 12px;
+  color: #667085;
+  font-size: 14px;
+}
+
+.backup-line.warn {
+  padding: 10px 12px;
+  border: 1px solid #f1d9b5;
+  border-radius: 10px;
+  background: #fffaf2;
+  color: #7a4a06;
+}
+
+.backup-line button {
+  min-height: 36px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+/* The answers of a question, side by side. */
+.sheet-dialog .answers {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 20px;
+}
+
+.sheet-dialog label.pick {
+  position: relative;
+  display: block;
+  padding: 0;
+}
+
+.sheet-dialog label.pick span {
+  display: grid;
+  place-items: center;
+  min-height: 64px;
+  padding: 0 14px;
+  border: 1.5px dashed #9aa4b8;
+  border-radius: 12px;
+  color: #1d4ed8;
+  cursor: pointer;
+}
+
+.sheet-dialog label.pick input {
+  position: absolute;
+  inset: 0;
+  height: 100%;
+  opacity: 0;
+}
+
+.pages > header button {
+  width: 44px;
+  min-height: 44px;
+  border: 0;
+  border-radius: 50%;
+  background: #fff;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.pages li {
+  position: relative;
+}
+
+.pages li button.more {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border-radius: 50%;
+  font-size: 20px;
+  font-weight: 700;
+}
+
+.pages .menu button {
+  display: block;
+  padding: 0 16px;
+  font-size: 16px;
+}
+
+/* --- settings ---------------------------------------------------------------- */
+
+.settings {
+  width: min(96vw, 900px);
+  height: min(90dvh, 720px);
+  max-width: none;
+  max-height: none;
+  box-sizing: border-box;
+  padding: 0;
+  border: 0;
+  border-radius: 22px;
+  overflow: hidden;
+  background: #f4f5f8;
+  color: #1f2a44;
+  box-shadow: 0 10px 40px rgb(0 0 0 / 0.25);
+}
+
+.settings::backdrop {
+  background: rgb(20 26 40 / 0.35);
+}
+
+.settings .sheet {
+  display: grid;
+  grid-template-columns: 240px minmax(0, 1fr);
+  height: 100%;
+}
+
+:where(.settings) button {
+  min-height: 44px;
+  border: 0;
+  border-radius: 10px;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+
+.settings button:focus-visible {
+  outline: 2px solid #1d4ed8;
+  outline-offset: 1px;
+}
+
+.settings nav {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 18px 12px;
+  overflow-y: auto;
+  border-right: 1px solid #e2e5ec;
+}
+
+.settings nav h2 {
+  margin: 4px 12px 12px;
+  font-size: 20px;
+}
+
+.settings nav button {
+  flex: none;
+  padding: 0 12px;
+  background: transparent;
+  font-size: 16px;
+  font-weight: 500;
+  text-align: left;
+}
+
+.settings nav button[aria-current="page"] {
+  background: #dfe6f5;
+  font-weight: 600;
+}
+
+.settings .sheet > section {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.settings .sheet > section > header {
+  display: flex;
+  align-items: center;
+  padding: 12px 14px 8px 24px;
+}
+
+.settings .sheet > section > header h2 {
+  flex: 1;
+  margin: 0;
+  font-size: 18px;
+}
+
+.settings .close {
+  width: 44px;
+  border-radius: 50%;
+  background: #fff;
+}
+
+.settings .body {
+  flex: 1;
+  padding: 0 24px 28px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.settings h3 {
+  margin: 20px 4px 8px;
+  color: #667085;
+  font-size: 14px;
+}
+
+.settings .card {
+  margin: 0;
+  padding: 0 16px;
+  border-radius: 14px;
+  background: #fff;
+}
+
+.settings .row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+  padding: 14px 0;
+}
+
+.settings .row + .row,
+.settings .recover ul,
+.guide .card > div + div {
+  border-top: 1px solid #edf0f5;
+}
+
+.settings .row > div:first-child {
+  flex: 1 1 300px;
+}
+
+.settings .row strong,
+.guide dt {
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.settings .row small,
+.guide dd {
+  display: block;
+  margin: 3px 0 0;
+  color: #5b6577;
+  font-size: 14px;
+  line-height: 1.4;
+}
+
+.settings .switch {
+  position: relative;
+  flex: none;
+  width: 56px;
+  min-height: 34px;
+  border-radius: 17px;
+  background: #c3c9d4;
+  transition: background 0.15s;
+}
+
+.settings .switch::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.25);
+  transition: transform 0.15s;
+}
+
+.settings .switch[aria-checked="true"] {
+  background: #16803c;
+}
+
+.settings .switch[aria-checked="true"]::after {
+  transform: translateX(22px);
+}
+
+.settings progress {
+  width: 180px;
+  height: 8px;
+  accent-color: #1d4ed8;
+}
+
+.settings .fields {
+  padding-block: 4px 16px;
+}
+
+.settings label {
+  display: block;
+  margin-top: 12px;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.settings input {
+  display: block;
+  width: 100%;
+  min-height: 44px;
+  box-sizing: border-box;
+  margin-top: 4px;
+  padding: 0 12px;
+  border: 1px solid #c5ccd9;
+  border-radius: 10px;
+  font: inherit;
+  font-size: 16px;
+  font-weight: 400;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+:where(.settings .card :is(.row, .fields, .backup-line) > button:not(.switch)) {
+  padding: 0 16px;
+  background: #e6ebf5;
+}
+
+.settings .card button.primary {
+  margin-top: 14px;
+  background: #1f2a44;
+  color: #fff;
+}
+
+.settings .card .danger {
+  color: #b42318;
+}
+
+.settings .card button:disabled {
+  opacity: 0.4;
+}
+
+.settings .backup-line {
+  margin: 0;
+  padding: 14px 0;
+  border: 0;
+  background: none;
+  font-size: 15px;
+}
+
+.settings .recover p {
+  margin: 0 0 14px;
+  font-size: 14px;
+}
+
+.settings .recover ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.guide .card > div {
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr);
+  column-gap: 14px;
+  align-items: center;
+  padding: 12px 0;
+}
+
+.guide svg {
+  grid-row: 1 / 3;
+  color: #1d4ed8;
+}
+
+.guide dt {
+  align-self: end;
+}
+
+.guide dd {
+  align-self: start;
+}
+
+@media (max-width: 640px) {
+  .settings {
+    height: 94dvh;
+  }
+
+  .settings .sheet {
+    grid-template: auto minmax(0, 1fr) / minmax(0, 1fr);
+  }
+
+  .settings nav {
+    flex-direction: row;
+    padding: 10px 12px;
+    overflow-x: auto;
+    border-right: 0;
+    border-bottom: 1px solid #e2e5ec;
+  }
+
+  .settings nav h2 {
+    display: none;
+  }
+}
+
+.settings .row:has(> .switch) {
+  flex-wrap: nowrap;
+}
+
+.settings .row:has(> .switch) > div:first-child {
+  flex: 1;
+}

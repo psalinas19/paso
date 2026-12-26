@@ -2,9 +2,9 @@
 // Both work offline: everything comes from IndexedDB and the PDF library is part
 // of the precached app.
 import Dexie from "dexie";
-import { db, isPhoto, loadPages, loadStrokes, type Asset, type Cell, type Notebook, type Page, type Picture, type Subject } from "../db";
+import { db, isPhoto, loadPages, loadStrokes, type Asset, type Cell, type Notebook, type Page, type Photo, type Picture, type Subject } from "../db";
 import { BACKGROUND_COLOR, BACKGROUND_LINE_WIDTH, backgroundLines, PAGE_H, PAGE_W } from "../canvas/view";
-import { inOrder } from "../canvas/photos";
+import { layered } from "../canvas/photos";
 import { baseOf } from "../backup/merge";
 import { STROKE_FORMAT_VERSION, type Point, type Stroke } from "../strokes/format";
 import { outlinePoints, quadSegments } from "../strokes/outline";
@@ -93,7 +93,7 @@ function extrasOf(raw: Page): Partial<Page> {
 function readPicture(raw: Partial<Picture> | undefined): Picture | null {
   if (!raw || typeof raw.asset_id !== "string" || !raw.asset_id || !isNumber(raw.h) || raw.h <= 0) return null;
   const crop = Array.isArray(raw.crop) && raw.crop.length === 4 && raw.crop.every(isNumber) && raw.crop[2] > 0 && raw.crop[3] > 0 ? raw.crop : null;
-  return { asset_id: raw.asset_id, h: raw.h, crop: crop ?? [0, 0, 1, 1], angle: isNumber(raw.angle) ? raw.angle : 0, z: isNumber(raw.z) ? raw.z : 0 };
+  return { asset_id: raw.asset_id, h: raw.h, crop: crop ?? [0, 0, 1, 1], angle: isNumber(raw.angle) ? raw.angle : 0, z: isNumber(raw.z) ? raw.z : 0, ...(isNumber(raw.over) ? { over: raw.over } : {}) };
 }
 
 /** The cells of a page of a file. One that cannot be read is left out: it is not ink. */
@@ -300,13 +300,9 @@ export async function toPdf(pages: ExportedPage[], compress = true): Promise<Blo
   const doc = new jsPDF({ unit: "pt", format: [PAGE_W, PAGE_H], compress });
   const { assetOf, cellItems, flatPhoto } = await import("./scene");
   const pictures = await Promise.all(pages.map((p) => assetOf(p.page.asset_id)));
-  const photos: Awaited<ReturnType<typeof flatPhoto>>[][] = [];
+  const photos = new Map<string, Awaited<ReturnType<typeof flatPhoto>>>();
   // One at a time: each is a canvas, and Safari has room for few.
-  for (const { cells = [] } of pages) {
-    const flat = [];
-    for (const photo of inOrder(cells.filter(isPhoto))) flat.push(await flatPhoto(photo));
-    photos.push(flat);
-  }
+  for (const { cells = [] } of pages) for (const photo of cells.filter(isPhoto)) photos.set(photo.id, await flatPhoto(photo));
   pages.forEach(({ page, strokes, cells = [] }, index) => {
     if (index) doc.addPage([PAGE_W, PAGE_H]);
     const picture = pictures[index];
@@ -314,16 +310,26 @@ export async function toPdf(pages: ExportedPage[], compress = true): Promise<Blo
     doc.setDrawColor(BACKGROUND_COLOR);
     doc.setLineWidth(BACKGROUND_LINE_WIDTH);
     for (const [x1, y1, x2, y2] of backgroundLines(page.background)) doc.line(x1, y1, x2, y2);
-    for (const photo of photos[index]) {
-      if (photo) doc.addImage(photo.data, photo.type, photo.x, photo.y, photo.w, photo.h, undefined, "FAST");
-    }
+    const put = ({ id }: Photo) => {
+      const photo = photos.get(id);
+      if (!photo) return;
+      doc.setGState(new GState({ opacity: 1 }));
+      doc.addImage(photo.data, photo.type, photo.x, photo.y, photo.w, photo.h, undefined, "FAST");
+    };
+    const { under, over } = layered(cells.filter(isPhoto), strokes, (s) => s.created_at);
+    under.forEach(put);
     for (const item of cells.flatMap(cellItems)) {
       if (item.kind === "rect") doc.setFillColor(item.fill).rect(item.x, item.y, item.w, item.h, "F");
       else if (item.kind === "image") doc.addImage(item.href, "PNG", item.x, item.y, item.w, item.h, undefined, "FAST");
       else doc.setFont("courier", "normal").setFontSize(item.size).setTextColor(item.fill).text(item.text, item.x, item.y);
     }
 
-    for (const stroke of strokes) {
+    for (const item of over) {
+      if ("photo" in item) {
+        put(item.photo);
+        continue;
+      }
+      const { stroke } = item;
       const highlighter = stroke.tool === "highlighter";
       const curve = quadSegments(outlinePoints(stroke.points, stroke.size, true, highlighter ? 0 : 0.3));
       if (!curve) continue;

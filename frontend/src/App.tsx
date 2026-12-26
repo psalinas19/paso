@@ -13,6 +13,7 @@ import { MapView } from "./map/MapView";
 import { SearchView } from "./search/SearchView";
 import { isNative } from "./native/pencil";
 import { loadConfig } from "./review/api";
+import { Settings } from "./settings/Settings";
 
 const LAST_NOTEBOOK = "paso:last-notebook"; // what was kept before there were tabs
 
@@ -24,6 +25,7 @@ export function App() {
   const [busy, setBusy] = useState("");
   // The page the map opens on, when it is reached from one.
   const [mapped, setMapped] = useState<string | undefined>(undefined);
+  const [settings, setSettings] = useState(false);
   const [error, setError] = useState("");
   const [offlineReady, setOfflineReady] = useState(false);
 
@@ -123,6 +125,7 @@ export function App() {
                 onError={setError}
                 onPlace={(pageId) => setOpen((now) => workspace.remember(now, pane.key, pageId))}
                 onLibrary={back}
+                onSettings={() => setSettings(true)}
                 onMap={(pageId: string) => {
                   setMapped(pageId);
                   setScreen("map");
@@ -143,12 +146,14 @@ export function App() {
             setMapped(undefined);
             setScreen("map");
           }}
+          onSettings={() => setSettings(true)}
           onError={setError}
         />
       )}
       {screen === "search" && <SearchView onBack={back} onOpen={(...to) => void openAt(...to)} />}
       {screen === "errors" && <ErrorsView onBack={back} onOpen={(...to) => void openAt(...to)} />}
       {screen === "map" && <MapView focus={mapped} onBack={back} onOpen={(...to) => void openAt(...to)} />}
+      {settings && <Settings onClose={() => setSettings(false)} />}
       {busy && <div className="banner" role="status">{busy}</div>}
       {error && (
         <div className="banner banner-error" role="alert" onClick={() => setError("")}>

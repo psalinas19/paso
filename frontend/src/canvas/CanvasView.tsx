@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { db, loadPages, type Photo, type Review, type SavedPlot } from "../db";
+import { db, loadPages, type Page, type Photo, type Review, type SavedPlot } from "../db";
 import { fitView, type PlotView } from "../plot/evaluate";
 import { PlotCard } from "../plot/PlotCard";
 import { PlotsPanel } from "../plot/PlotsPanel";
@@ -20,15 +20,13 @@ import { exerciseOnPage, followExercise } from "../practice/rounds";
 import { MarkCard, type OpenMark } from "../review/MarkCard";
 import { mergeReview } from "../review/merge";
 import { ReviewPanel, type ReviewState } from "../review/ReviewPanel";
-import { SettingsDialog } from "../review/SettingsDialog";
-import { deletePage, movePage } from "../library/actions";
 import { CropDialog } from "./CropDialog";
 import { NotebookCanvas, type Tool } from "./NotebookCanvas";
 import { cropped } from "./photos";
 import { afterDoubleTap, onPencilDoubleTap } from "../native/pencil";
 import { PagesPanel } from "./PagesPanel";
-import { loadPrefs, savePrefs } from "./prefs";
-import { PEN_COLORS, PEN_SIZES, Toolbar, type ToolKind } from "./Toolbar";
+import { loadPrefs, PAPERS, savePrefs, useWritingPrefs } from "./prefs";
+import { PEN_COLORS, PEN_SIZES, Toolbar, type MenuGroup, type MenuItem, type ToolKind } from "./Toolbar";
 
 /** The conversation once the backend has the answer to `message`, or null if it never gets there. */
 async function finishedChat(reviewId: string, message: string, before: number): Promise<ChatMessage[] | null> {
@@ -41,7 +39,7 @@ async function finishedChat(reviewId: string, message: string, before: number): 
 }
 
 /** A notebook: the toolbar (React) on top of the drawing surface (NotebookCanvas). */
-export function CanvasView({ notebookId, startPageId, openReviewId, split, onError, onLibrary, onPlace, onMap, onSplit }: {
+export function CanvasView({ notebookId, startPageId, openReviewId, split, onError, onLibrary, onSettings, onPlace, onMap, onSplit }: {
   notebookId: string;
   /** Open on this page (a practice exercise, a search hit) instead of the first one. */
   startPageId?: string;
@@ -51,6 +49,7 @@ export function CanvasView({ notebookId, startPageId, openReviewId, split, onErr
   split: boolean;
   onError: (message: string) => void;
   onLibrary: () => void;
+  onSettings: () => void;
   /** The page in view changed. */
   onPlace: (pageId: string) => void;
   /** Open the map on this page. */
@@ -68,8 +67,7 @@ export function CanvasView({ notebookId, startPageId, openReviewId, split, onErr
   const [active, setActive] = useState<ToolKind>(prefs.active);
   const [pen, setPen] = useState(prefs.pen);
   const [size, setSize] = useState(prefs.size);
-  const [gestures, setGestures] = useState(prefs.gestures);
-  const [scribble, setScribble] = useState(prefs.scribble);
+  const { gestures, scribble } = useWritingPrefs();
   const [pagesOpen, setPagesOpen] = useState(false);
   const [where, setWhere] = useState({ current: 1, total: 1 });
   const [state, setState] = useState<{ canUndo: boolean; canRedo: boolean; hasSelection: boolean; photo: Photo | null }>({ canUndo: false, canRedo: false, hasSelection: false, photo: null });
@@ -81,7 +79,6 @@ export function CanvasView({ notebookId, startPageId, openReviewId, split, onErr
   const placeRef = useRef(onPlace);
   placeRef.current = onPlace;
   const [exporting, setExporting] = useState(false);
-  const [settings, setSettings] = useState(false);
   const [panel, setPanel] = useState<ReviewState | null>(null);
   // The card open beside a mark on the page, and whether it stays when writing resumes.
   const [card, setCard] = useState<OpenMark | null>(null);
@@ -102,7 +99,9 @@ export function CanvasView({ notebookId, startPageId, openReviewId, split, onErr
   }, [notebookId]) ?? false;
   // Python cells of this notebook, over the paper. The photos go under the ink: the canvas draws those.
   const cells = useLiveQuery(() => db.cells.where("notebook_id").equals(notebookId).filter((c) => !c.picture).toArray(), [notebookId]) ?? [];
-  const pictured = useLiveQuery(async () => (await loadPages(notebookId)).map((p) => !!p.asset_id), [notebookId])?.[where.current - 1];
+  const pages = useLiveQuery(() => loadPages(notebookId), [notebookId]);
+  /** The page in view. */
+  const here = pages?.[where.current - 1];
   useEffect(() => {
     // Reviews made on another device since: they are on the server, not in the notebook. Best effort.
     const config = loadConfig();
@@ -110,7 +109,7 @@ export function CanvasView({ notebookId, startPageId, openReviewId, split, onErr
   }, [notebookId]);
   // Practice: the exercise that lives on the page in view, if this notebook holds a round.
   const rounds = useLiveQuery(() => db.practice.where("notebook_id").equals(notebookId).toArray(), [notebookId]);
-  const pageIds = useLiveQuery(() => loadPages(notebookId).then((pages) => pages.map((p) => p.id)), [notebookId]);
+  const pageIds = useMemo(() => pages?.map((p) => p.id), [pages]);
   const practising = rounds?.length ? exerciseOnPage(rounds, pageIds?.[where.current - 1]) : undefined;
   // The graph open over the page, the list of saved ones, and a reading in progress.
   const [graph, setGraph] = useState<SavedPlot | null>(null);
@@ -187,7 +186,7 @@ export function CanvasView({ notebookId, startPageId, openReviewId, split, onErr
   useEffect(() => canvas.current?.setReadOnly(readOnly), [readOnly, notebookId]);
   useEffect(() => canvas.current?.setReviews(reviews ?? []), [reviews, notebookId]);
   useEffect(() => canvas.current?.setScribbleErase(scribble), [scribble, notebookId]);
-  useEffect(() => savePrefs({ active, pen, size, gestures, scribble }, writingTool.current), [active, pen, size, gestures, scribble]);
+  useEffect(() => savePrefs({ active, pen, size }, writingTool.current), [active, pen, size]);
 
   // Native app only: the Apple Pencil double tap arms the one-shot eraser, and undoes that if repeated.
   useEffect(() => onPencilDoubleTap(() => setActive((now) => afterDoubleTap(now, writingTool.current))), []);
@@ -198,7 +197,6 @@ export function CanvasView({ notebookId, startPageId, openReviewId, split, onErr
   };
 
   const closeExport = useCallback(() => setExporting(false), []);
-  const closeSettings = useCallback(() => setSettings(false), []);
 
   /** Send the lasso selection, or the whole page in view, to the backend and show how it was read and verified. */
   const review = async (wholePage = false) => {
@@ -361,58 +359,54 @@ export function CanvasView({ notebookId, startPageId, openReviewId, split, onErr
       .catch((error) => onError(error instanceof ImportError ? error.message : "No se pudo agregar la foto. Revisa el espacio libre del iPad."))
       .finally(() => setImporting(""));
   };
-  /** `changes` marks what alters the notebook or how it is written on: left out of an archived one. */
-  const allMenu: { label: string; run: () => void; danger?: boolean; changes?: boolean }[] = [
-    { label: "Revisar la página completa", run: () => void review(true) },
-    { label: "Páginas…", run: () => setPagesOpen(true) },
-    { label: split ? "Volver a una sola hoja" : "Ver dos hojas a la vez", run: onSplit },
+  const add: MenuGroup[] = [
     {
-      changes: true,
-      label: "Agregar celda de Python",
-      run: () => {
-        const at = canvas.current?.centre();
-        if (at) void addCell(notebookId, at).catch(failed("agregar la celda"));
-      },
+      title: "Agregar a esta hoja",
+      items: [
+        { label: "Foto…", run: () => photoPicker.current?.click() },
+        {
+          label: "Celda de Python",
+          run: () => {
+            const at = canvas.current?.centre();
+            if (at) void addCell(notebookId, at).catch(failed("agregar la celda"));
+          },
+        },
+      ],
     },
-    { changes: true, label: "Agregar foto a esta hoja…", run: () => photoPicker.current?.click() },
-    { changes: true, label: "Agregar PDF o imágenes como hojas…", run: () => filePicker.current?.click() },
-    ...(pictured ? [{ changes: true, label: "Soltar la imagen de esta hoja para moverla o recortarla", run: onPage(loosenBackground, "soltar la imagen") }] : []),
+    { title: "Agregar al cuaderno", items: [{ label: "PDF o imágenes como hojas…", run: () => filePicker.current?.click() }] },
+  ];
+  /** Kept out of the menu until there is something behind them. */
+  const saved: MenuItem[] = [
+    ...(reviews?.length ? [{ label: `Revisiones guardadas (${reviews.length})`, run: () => setPanel({ kind: "history" }) }] : []),
+    ...(waiting ? [{ label: `Revisiones en espera (${waiting})`, run: () => setPanel({ kind: "queue" }) }] : []),
+    ...(graphs ? [{ label: `Gráficas guardadas (${graphs})`, run: () => setGraphsOpen(true) }] : []),
+  ];
+  const menu: MenuGroup[] = [
+    { title: "Revisar", items: [{ label: "Revisar la página completa", run: () => void review(true) }, ...saved] },
     {
-      label: "Hojas relacionadas",
-      run: () => {
-        const pageId = canvas.current?.currentPageId();
-        if (pageId) onMap(pageId);
-      },
+      title: "Hojas",
+      items: [
+        // An archived notebook is read, not changed; a printed page hides its paper.
+        ...(readOnly || !here || here.asset_id ? [] : [{
+          label: "Papel de esta hoja", choices: PAPERS, value: here.background,
+          choose: (id: string) => {
+            canvas.current?.setBackground(id as Page["background"]);
+            markPending(notebookId);
+          },
+        }]),
+        ...(here?.asset_id && !readOnly ? [{ label: "Soltar la imagen de esta hoja para moverla o recortarla", run: onPage(loosenBackground, "soltar la imagen") }] : []),
+        { label: "Ver y ordenar las páginas…", run: () => setPagesOpen(true) },
+        { label: "Hojas relacionadas", run: () => here && onMap(here.id) },
+      ],
     },
-    { label: "Exportar…", run: () => setExporting(true) },
-    { label: "Revisiones guardadas", run: () => setPanel({ kind: "history" }) },
-    { label: waiting ? `Revisiones en espera (${waiting})` : "Revisiones en espera", run: () => setPanel({ kind: "queue" }) },
-    { label: graphs ? `Gráficas guardadas (${graphs})` : "Gráficas guardadas", run: () => setGraphsOpen(true) },
-    { label: "Ajustes de revisión…", run: () => setSettings(true) },
     {
-      changes: true,
-      label: gestures ? "Gestos de deshacer: activados (tocar para apagar)" : "Gestos de deshacer: apagados (tocar para activar)",
-      run: () => setGestures((on) => !on),
-    },
-    {
-      changes: true,
-      label: scribble ? "Garabatear para borrar: activado (tocar para apagar)" : "Garabatear para borrar: apagado (tocar para activar)",
-      run: () => setScribble((on) => !on),
-    },
-    { changes: true, label: "Subir esta página", run: onPage((id) => movePage(id, -1), "mover la página") },
-    { changes: true, label: "Bajar esta página", run: onPage((id) => movePage(id, 1), "mover la página") },
-    {
-      changes: true,
-      label: "Borrar esta página",
-      danger: true,
-      run: () => {
-        if (window.confirm("¿Borrar esta página con todo lo escrito? No se puede deshacer.")) onPage(deletePage, "borrar la página")();
-      },
+      title: "Cuaderno",
+      items: [
+        { label: split ? "Volver a una sola hoja" : "Ver dos hojas a la vez", run: onSplit },
+        { label: "Exportar…", run: () => setExporting(true) },
+      ],
     },
   ];
-
-  // Archived: only what looks, nothing that changes the notebook.
-  const menu = readOnly ? allMenu.filter((item) => !item.changes) : allMenu;
 
   return (
     <>
@@ -458,12 +452,9 @@ export function CanvasView({ notebookId, startPageId, openReviewId, split, onErr
         onDuplicateSelection={() => canvas.current?.duplicateSelection()}
         onReview={() => void review()}
         onPlot={() => void plot()}
-        onBackground={() => {
-          canvas.current?.cycleBackground();
-          markPending(notebookId);
-        }}
-        onPhoto={() => photoPicker.current?.click()}
+        onSettings={onSettings}
         onLibrary={onLibrary}
+        add={add}
         menu={menu}
       />
       {readOnly && <div className="banner readonly" role="status">Semestre archivado: este cuaderno es de solo lectura.</div>}
@@ -508,6 +499,8 @@ export function CanvasView({ notebookId, startPageId, openReviewId, split, onErr
             canvas.current?.goToPage(index);
             setPagesOpen(false);
           }}
+          readOnly={readOnly}
+          onError={onError}
           onClose={() => setPagesOpen(false)}
         />
       )}
@@ -535,7 +528,6 @@ export function CanvasView({ notebookId, startPageId, openReviewId, split, onErr
         </div>
       )}
       {exporting && <ExportDialog notebookId={notebookId} onClose={closeExport} onError={onError} />}
-      {settings && <SettingsDialog onClose={closeSettings} />}
       {panel && (
         <ReviewPanel
           state={panel}

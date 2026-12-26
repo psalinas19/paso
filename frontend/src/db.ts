@@ -3,6 +3,7 @@ import type { BankError, ChatMessage, CheckResponse, Exercise, Explanation, Hint
 import type { PlotTree, PlotView } from "./plot/evaluate";
 import type { SurfaceView } from "./plot/surface";
 import type { Stroke } from "./strokes/format";
+import { termOf } from "./library/names";
 
 export interface Semester {
   id: string;
@@ -18,6 +19,8 @@ export interface Subject {
   /** Which subject template it was created from; the backend config arrives in phase 2. */
   template: string;
   tags: string[];
+  /** Which of SUBJECT_COLORS marks it in the library. One not made here has none, and gets one from its name. */
+  color?: number;
 }
 
 export interface Notebook {
@@ -59,8 +62,10 @@ export interface Picture {
   crop: [number, number, number, number];
   /** Degrees clockwise, around its centre. */
   angle: number;
-  /** Photos are drawn from the lowest to the highest, all of them under the ink. */
+  /** Photos are drawn from the lowest to the highest. */
   z: number;
+  /** When it was sent to the front: it covers the ink written before then. Without it, it is under all the ink. */
+  over?: number;
 }
 
 /**
@@ -264,8 +269,7 @@ export function ensureFirstPage(): Promise<Page | null> {
     const existing = await db.pages.toCollection().first();
     if (existing) return existing;
     if (await db.notebooks.count()) return null;
-    const now = new Date();
-    const semester = { id: crypto.randomUUID(), name: `${now.getFullYear()}-${now.getMonth() < 6 ? 1 : 2}`, archived: false };
+    const semester = { id: crypto.randomUUID(), name: termOf(new Date()), archived: false };
     const subject = { id: crypto.randomUUID(), semester_id: semester.id, name: "General", slug: "general", template: "generic", tags: [] };
     const notebook = { id: crypto.randomUUID(), subject_id: subject.id, title: "General", position: 0 };
     const page: Page = { id: crypto.randomUUID(), notebook_id: notebook.id, position: 0, background: "grid" };

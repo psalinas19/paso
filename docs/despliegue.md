@@ -252,11 +252,11 @@ Esto **reemplaza** lo que haya en el servidor, así que hazlo antes de empezar a
 
 ## 3. Apuntar el iPad al servidor
 
-En la libreta: abre un cuaderno → **⋯ → Ajustes de revisión…** → pon la dirección nueva (`https://write-pakal.fly.dev` o la de tu dominio) y el token → **Probar conexión**.
+En la libreta: **Configuración** (el engrane) **→ Servidor y respaldo** → pon la dirección nueva (`https://write-pakal.fly.dev` o la de tu dominio) y el token → **Probar conexión**.
 
 El mensaje de la prueba dice también cómo va el respaldo del servidor. Debe decir «con copia fuera del servidor». Si dice «SIN copia fuera del servidor», revisa las variables del paso 1.
 
-Desde ese momento los cuadernos empiezan a subirse solos. En la biblioteca, la línea bajo el título dice cuándo todos tienen copia.
+Desde ese momento los cuadernos empiezan a subirse solos. En la biblioteca, la línea al pie de la columna dice cuándo todos tienen copia.
 
 ## Los respaldos, en corto
 
@@ -287,7 +287,7 @@ deploy/prueba-restauracion.sh
 
 ## Si el iPad se pierde o Safari borra sus datos
 
-En la biblioteca, abajo: **Recuperar del servidor → Buscar en el servidor**. Lista los cuadernos que el servidor guarda y el iPad no tiene, y **Recuperar** los trae a su semestre y materia.
+**Configuración → Servidor y respaldo → Buscar en el servidor**. Lista los cuadernos que el servidor guarda y el iPad no tiene, y **Recuperar** los trae a su semestre y materia.
 
 Cada cuaderno vuelve con sus revisiones, sus marcas sobre la hoja y sus chats. Lo que **no** vuelve, porque solo vive en el iPad: las gráficas guardadas, las revisiones en espera y qué página era cada ejercicio de repaso.
 
@@ -295,8 +295,8 @@ Cada cuaderno vuelve con sus revisiones, sus marcas sobre la hoja y sus chats. L
 
 El icono instalado antes del cambio de nombre sigue diciendo «Paso»: iOS lo fija al instalar, y solo cambia quitando la app y volviéndola a poner. Quitarla **borra sus datos en el iPad**, así que solo tiene sentido con todo en el servidor. Si el texto no te molesta, déjalo.
 
-1. En la biblioteca, la línea bajo el título debe decir «Todos tus cuadernos tienen copia en el servidor».
+1. En la biblioteca, la línea al pie de la columna debe decir «Todos tus cuadernos tienen copia en el servidor».
 2. Por si acaso, exporta a JSON el cuaderno que más te importe (**⋯ → Exportar…**) y guárdalo en Archivos.
 3. Quita el icono y vuelve a instalarla desde Safari.
-4. Pon otra vez la dirección y el token en **Ajustes de revisión…**.
-5. **Recuperar del servidor**, cuaderno por cuaderno.
+4. Pon otra vez la dirección y el token en **Configuración → Servidor y respaldo**.
+5. Ahí mismo, **Buscar en el servidor** y *Recuperar*, cuaderno por cuaderno.

@@ -10,7 +10,7 @@ import { baseOf, merge, type Copy } from "./merge";
 const page: Page = { id: "p1", notebook_id: "n", position: 0, background: "grid" };
 const photo = (id: string, asset_id: string, updated_at = 1): Cell => ({
   id, notebook_id: "n", page_id: "p1", x: 10, y: 20, w: 200, code: "", output: null, updated_at,
-  picture: { asset_id, h: 100, crop: [0.1, 0, 0.5, 1], angle: 30, z: 2 },
+  picture: { asset_id, h: 100, crop: [0.1, 0, 0.5, 1], angle: 30, z: 2, over: 9 },
 });
 const bytes = (...data: number[]) => new Uint8Array(data).buffer;
 
@@ -29,7 +29,7 @@ test("a backup brings the photo back whole, with a picture of its own", async ()
   await importNotebook(file, "s");
   const copies = (await db.cells.toArray()).filter((c) => c.notebook_id !== "n");
   expect(copies).toHaveLength(2);
-  expect(copies[0].picture).toMatchObject({ h: 100, crop: [0.1, 0, 0.5, 1], angle: 30, z: 2 });
+  expect(copies[0].picture).toMatchObject({ h: 100, crop: [0.1, 0, 0.5, 1], angle: 30, z: 2, over: 9 });
   // Two photos of one picture still share it, and it is not the one of the notebook it came from.
   const own = copies[0].picture!.asset_id;
   expect(own).not.toBe("pic");

@@ -1,7 +1,7 @@
 // A page as a list of things to draw, for every way out of the app but ink on
 // screen: PNG and SVG draw all of it, the PDF adds its own vectors for the ink.
 import { db, isPhoto, type Asset, type Cell, type Photo } from "../db";
-import { centreOf, drawPhoto, inOrder, photoBox } from "../canvas/photos";
+import { centreOf, drawPhoto, layered, photoBox } from "../canvas/photos";
 import { BACKGROUND_COLOR, BACKGROUND_LINE_WIDTH, backgroundLines, PAGE_H, PAGE_W } from "../canvas/view";
 import { loadPicture } from "../canvas/pictures";
 import { outlinePoints, svgPath } from "../strokes/outline";
@@ -85,7 +85,11 @@ const xml = (text: string) => text.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0
 
 export function pageSvg({ page, strokes, cells = [] }: ExportedPage, asset?: Pick<Asset, "type" | "data">, photos: Map<string, Pick<Asset, "type" | "data">> = new Map()): string {
   const lines = backgroundLines(page.background).map(([x1, y1, x2, y2]) => `M${x1} ${y1}L${x2} ${y2}`).join("");
-  const ink = strokes.map((s) => {
+  const { under, over } = layered(cells.filter(isPhoto), strokes, (s) => s.created_at);
+  const photo = (p: Photo) => (photos.has(p.picture.asset_id) ? photoSvg(p, photos.get(p.picture.asset_id)!) : "");
+  const ink = over.map((item) => {
+    if ("photo" in item) return photo(item.photo);
+    const s = item.stroke;
     const marker = s.tool === "highlighter";
     return `<path d="${svgPath(outlinePoints(s.points, s.size, true, marker ? 0 : 0.3))}" fill="${xml(s.color)}"${marker ? ' fill-opacity="0.35"' : ""}/>`;
   });
@@ -98,7 +102,7 @@ export function pageSvg({ page, strokes, cells = [] }: ExportedPage, asset?: Pic
     `<rect width="${PAGE_W}" height="${PAGE_H}" fill="#fff"/>`,
     asset ? `<image width="${PAGE_W}" height="${PAGE_H}" href="${toDataUrl(asset)}"/>` : "",
     lines ? `<path d="${lines}" stroke="${BACKGROUND_COLOR}" stroke-width="${BACKGROUND_LINE_WIDTH}" fill="none"/>` : "",
-    ...inOrder(cells.filter(isPhoto)).map((p) => (photos.has(p.picture.asset_id) ? photoSvg(p, photos.get(p.picture.asset_id)!) : "")),
+    ...under.map(photo),
     ...drawn, ...ink, "</svg>",
   ].filter(Boolean).join("\n");
 }
@@ -130,10 +134,13 @@ export async function pagePng({ page, strokes, cells = [] }: ExportedPage): Prom
   ctx.strokeStyle = BACKGROUND_COLOR;
   ctx.lineWidth = BACKGROUND_LINE_WIDTH;
   ctx.stroke();
-  for (const photo of inOrder(cells.filter(isPhoto))) {
+  const put = async (photo: Photo) => {
+    ctx.globalAlpha = 1;
     const bitmap = await loadPicture(photo.picture.asset_id);
     if (bitmap) drawPhoto(ctx, photo, bitmap);
-  }
+  };
+  const { under, over } = layered(cells.filter(isPhoto), strokes, (s) => s.created_at);
+  for (const photo of under) await put(photo);
   for (const item of cells.flatMap(cellItems)) {
     if (item.kind === "image") {
       ctx.drawImage(await createImageBitmap(await (await fetch(item.href)).blob()), item.x, item.y, item.w, item.h);
@@ -146,7 +153,12 @@ export async function pagePng({ page, strokes, cells = [] }: ExportedPage): Prom
       ctx.fillText(item.text, item.x, item.y);
     }
   }
-  for (const s of strokes) {
+  for (const item of over) {
+    if ("photo" in item) {
+      await put(item.photo);
+      continue;
+    }
+    const s = item.stroke;
     ctx.globalAlpha = s.tool === "highlighter" ? 0.35 : 1;
     ctx.fillStyle = s.color;
     ctx.fill(new Path2D(svgPath(outlinePoints(s.points, s.size, true, s.tool === "highlighter" ? 0 : 0.3))));

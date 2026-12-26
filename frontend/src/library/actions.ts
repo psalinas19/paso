@@ -4,7 +4,8 @@ import Dexie from "dexie";
 import { announce } from "../backup/live";
 import { forget, markPending } from "../backup/sync";
 import { db, loadPages, type Cell, type Notebook, type Page } from "../db";
-import { slugify } from "./names";
+import { writingPrefs } from "../canvas/prefs";
+import { freeColor, slugify } from "./names";
 
 export const TEMPLATES = [
   { id: "generic", name: "Genérica" },
@@ -20,8 +21,10 @@ const strokesOf = (pageId: string) =>
 const notebooksOf = (subjectId: string) =>
   db.notebooks.where("[subject_id+position]").between([subjectId, Dexie.minKey], [subjectId, Dexie.maxKey]);
 
-export function createSemester(name: string) {
-  return db.semesters.add({ id: crypto.randomUUID(), name, archived: false });
+export async function createSemester(name: string): Promise<string> {
+  const id = crypto.randomUUID();
+  await db.semesters.add({ id, name, archived: false });
+  return id;
 }
 
 /** A new notebook starts with one page, so it can be written on at once. */
@@ -30,17 +33,19 @@ export function createNotebook(subjectId: string, title: string): Promise<string
     const last = await notebooksOf(subjectId).last();
     const notebook: Notebook = { id: crypto.randomUUID(), subject_id: subjectId, title, position: (last?.position ?? -1) + 1 };
     await db.notebooks.add(notebook);
-    await db.pages.add({ id: crypto.randomUUID(), notebook_id: notebook.id, position: 0, background: "grid" });
+    await db.pages.add({ id: crypto.randomUUID(), notebook_id: notebook.id, position: 0, background: writingPrefs().background });
     return notebook.id;
   });
 }
 
 /** A new subject starts with a "General" notebook. */
-export function createSubject(semesterId: string, name: string, template: string) {
+export function createSubject(semesterId: string, name: string, template: string): Promise<string> {
   return db.transaction("rw", db.subjects, db.notebooks, db.pages, async () => {
     const id = crypto.randomUUID();
-    await db.subjects.add({ id, semester_id: semesterId, name, slug: slugify(name), template, tags: [] });
+    const color = freeColor(await db.subjects.where("semester_id").equals(semesterId).toArray());
+    await db.subjects.add({ id, semester_id: semesterId, name, slug: slugify(name), template, tags: [], color });
     await createNotebook(id, "General");
+    return id;
   });
 }
 
@@ -57,6 +62,19 @@ export async function rename(kind: "semester" | "subject" | "notebook", id: stri
 /** Change how the notebooks of a subject are read and checked from now on. Saved reviews stay as they are. */
 export function setTemplate(subjectId: string, template: string) {
   return db.subjects.update(subjectId, { template });
+}
+
+export function setColor(subjectId: string, color: number) {
+  return db.subjects.update(subjectId, { color });
+}
+
+/** File a notebook under another subject, after the ones it has. */
+export async function fileNotebook(id: string, subjectId: string) {
+  await db.transaction("rw", db.notebooks, async () => {
+    const last = await notebooksOf(subjectId).last();
+    await db.notebooks.update(id, { subject_id: subjectId, position: (last?.position ?? -1) + 1 });
+  });
+  markPending(id); // the server files it by the name of its subject
 }
 
 /** Everything that belongs to a notebook and means nothing without it. */

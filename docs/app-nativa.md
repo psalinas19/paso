@@ -13,7 +13,7 @@ Lo que **no** cambia: la latencia del trazo es la misma que en Safari, y la revi
 ## Lo que debes saber antes
 
 - **Con cuenta de Apple gratuita la app caduca a los 7 días.** Después no abre hasta volver a instalarla desde Xcode con el iPad conectado. Por eso la PWA sigue siendo tu libreta de diario; esta es para probar el doble toque.
-- **La app nativa empieza vacía.** Sus notas son un almacén aparte del de la PWA. Para pasar un cuaderno: en la PWA, **⋯ → Exportar… → JSON**; en la nativa, biblioteca → *Importar cuaderno desde un respaldo*.
+- **La app nativa empieza vacía.** Sus notas son un almacén aparte del de la PWA. Para pasar un cuaderno: en la PWA, **⋯ → Exportar… → JSON**; en la nativa, biblioteca → **+ Nuevo → Importar PDF o fotos**.
 - **No guardes notas solo ahí.** Mientras no se pruebe qué pasa con los datos al caducar y reinstalar, trata la app nativa como desechable.
 - **Xcode pide una Mac reciente.** Capacitor 8 necesita Xcode 26, y Xcode 26 solo se instala en versiones nuevas de macOS. Si la Mac de tu papá es antigua, puede que no se pueda. Compruébalo primero: en la Mac, abre la App Store, busca Xcode y mira si deja instalarlo.
 

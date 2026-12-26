@@ -1,6 +1,6 @@
 // Photos on the page: where they are, and what moving, stretching, turning and
 // cropping does to them. Pure geometry; NotebookCanvas draws and keeps them.
-import type { Photo } from "../db";
+import type { Photo, Picture } from "../db";
 import type { Point } from "../strokes/format";
 import { boxOf, fractionInside, type Box, type XY } from "../strokes/geometry";
 import { PAGE_H, PAGE_W } from "./view";
@@ -34,7 +34,38 @@ export function hitsPhoto(p: Photo, x: number, y: number): boolean {
   return Math.abs(dx) <= p.w / 2 && Math.abs(dy) <= p.picture.h / 2;
 }
 
-export const inOrder = (photos: Photo[]) => [...photos].sort((a, b) => a.picture.z - b.picture.z || a.id.localeCompare(b.id));
+const frontOf = (p: Photo) => p.picture.over ?? -Infinity;
+
+/** From the one at the back to the one at the front. */
+export const inOrder = (photos: Photo[]) => [...photos].sort((a, b) => (frontOf(a) === frontOf(b) ? 0 : frontOf(a) - frontOf(b)) || a.picture.z - b.picture.z || a.id.localeCompare(b.id));
+
+/**
+ * The photos and the ink of a page in the order they are drawn. A photo at the
+ * front goes over what was already written, and under what is written after:
+ * the pen never disappears behind it.
+ */
+export function layered<S>(photos: Photo[], strokes: S[], writtenAt: (stroke: S) => number): { under: Photo[]; over: ({ photo: Photo } | { stroke: S })[] } {
+  const sorted = inOrder(photos), front = sorted.filter((p) => p.picture.over !== undefined);
+  const over: ({ photo: Photo } | { stroke: S })[] = [];
+  let next = 0;
+  for (const stroke of strokes) {
+    while (next < front.length && front[next].picture.over! < writtenAt(stroke)) over.push({ photo: front[next++] });
+    over.push({ stroke });
+  }
+  for (; next < front.length; next++) over.push({ photo: front[next] });
+  return { under: sorted.filter((p) => p.picture.over === undefined), over };
+}
+
+/** Sent to the front (1) or to the back (-1) of everything on its page. */
+export function stacked(p: Photo, to: 1 | -1, others: Photo[], now: number): Photo {
+  const { over: _, ...picture } = p.picture, all = [p, ...others].map((o) => o.picture.z);
+  return { ...p, picture: to > 0 ? { ...picture, z: Math.max(...all) + 1, over: Math.max(now, ...others.map((o) => o.picture.over ?? 0)) } : { ...picture, z: Math.min(...all) - 1 } };
+}
+
+/** The same place among copies of `strokes`, which are written at `now`, `now + 1`... */
+export function overCopies(p: Photo, strokes: { created_at: number }[], now: number): Partial<Picture> {
+  return p.picture.over === undefined ? {} : { over: now - 1 + strokes.filter((s) => s.created_at <= p.picture.over!).length };
+}
 
 /** The one on top at a point of the page. */
 export const photoAt = (photos: Photo[], x: number, y: number): Photo | undefined => inOrder(photos).reverse().find((p) => hitsPhoto(p, x, y));

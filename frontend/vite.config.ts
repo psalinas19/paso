@@ -38,7 +38,7 @@ function runtimeFiles(): Plugin {
 }
 
 export default defineConfig({
-  define: { __PYODIDE_VERSION__: JSON.stringify(PYODIDE), __PDFJS_VERSION__: JSON.stringify(PDFJS) },
+  define: { __BUILT__: JSON.stringify(new Date().toISOString()), __PYODIDE_VERSION__: JSON.stringify(PYODIDE), __PDFJS_VERSION__: JSON.stringify(PDFJS) },
   plugins: [
     react(),
     runtimeFiles(),
