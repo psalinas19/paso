@@ -25,6 +25,8 @@
 
 **La tarjeta** se abre arriba a la derecha y se arrastra por su encabezado para ponerla junto a la ecuación; escribir de nuevo la guarda si no está fijada, igual que la tarjeta de una marca. Un dedo desplaza, dos hacen zoom, un toque lee el valor en ese punto. Hay una tabla de valores de la vista actual. Diseño según la guía de visualización: una sola serie (sin leyenda; el título es la ecuación), línea de 2 px, cuadrícula y ejes discretos, textos en gris de texto y no en el color de la curva; el color de la curva pasó el validador de la guía sobre fondo claro.
 
+**Superficies** (agregadas el 2026-12-26). Con dos variables el árbol lleva `{"v": 1}` y `{"v": 2}` y la respuesta trae `variable2`. La libreta avisa que sabe dibujarlas (`surfaces=true`): una versión vieja recibe la negativa de siempre en vez de un árbol que evaluaría mal. Se dibujan en un canvas 2D, de atrás hacia adelante, sin biblioteca ni WebGL: 44 × 44 cuadros bastan y se giran a un dibujo por cuadro. El color es un solo tono, claro abajo y oscuro arriba. Si un polo aplasta el resto, el rango es el del 92 % central y lo que se sale se omite; nunca se recorta plano, que dibujaría una meseta que no existe. Un cuadro con un vértice sin valor es un hueco.
+
 **Se guarda en el iPad** (`db.plots`, versión 6 de Dexie) con su página y su última vista; **⋯ → Gráficas guardadas** las lista. El backend no guarda nada de una gráfica salvo el gasto.
 
 ## Ruta
@@ -35,7 +37,6 @@
 
 ## Lo que queda fuera
 
-- Superficies 3D (`z = f(x, y)`): el SPEC las deja para después, si el 2D resulta útil.
 - Varias curvas en la misma tarjeta, curvas implícitas y paramétricas.
 - Una marca en la hoja que reabra la gráfica: hoy se reabre desde el menú. La tarjeta no queda anclada a la ecuación al hacer scroll.
 - Las gráficas no salen en el PDF.

@@ -85,10 +85,13 @@ def pages_of_copy(folder: Path, notebook_id: str) -> set[str]:
 
 
 def assets_of_copy(path: Path) -> list[Path]:
-    """The pictures (imported pages) of one notebook: no other one uses them."""
+    """The pictures (imported pages, photos) of one notebook: no other one uses them."""
     try:
         pages = json.loads(path.read_text(encoding="utf-8"))["pages"]
-        ids = [str(p["page"].get("asset_id") or "") for p in pages]
+        ids = {str(p["page"].get("asset_id") or "") for p in pages}
+        for page in pages:
+            for cell in page.get("cells") or []:
+                ids.add(str((cell.get("picture") or {}).get("asset_id") or ""))
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return []
     folder = path.parent.parent / "assets"

@@ -1,11 +1,12 @@
-"""Turn a handwritten equation into something the notebook can plot (SPEC 6.10).
+"""Turn a handwritten equation into something the notebook can plot (SPEC 6.10):
+a curve y = f(x), or a surface z = f(x, y).
 
 The graph is computed from the step's `sympy` field, never from anything the
 model says the curve looks like. Here the parsed expression becomes a small
 tree of whitelisted operations; the notebook evaluates that tree itself, so
 zooming and scrolling need no connection and a saved graph opens offline.
 
-If the expression is not a function of one variable, or uses something the
+If the expression is not a function of one or two variables, or uses something the
 tree cannot express, the answer is "no" with the reason. Drawing a curve that
 is not the one on the page would be worse than drawing none.
 """
@@ -39,24 +40,30 @@ FUNCTIONS: dict[Any, str] = {
     sympy.Heaviside: "heaviside",
 }
 MAX_NODES = 300
+#: Letters that can be an axis of a surface. In `y = k*x` or `y = C1*exp(-x)` the
+#: other letter is a constant to give a value to, not a direction to walk in.
+SURFACE_AXES = {"x", "y", "z", "t", "u", "v", "r", "s", "theta", "phi"}
 
 
 class NotPlottableError(ValueError):
     """The step cannot be drawn as y = f(x). The message says why, in Spanish."""
 
 
-def to_tree(expr: Any, variable: sympy.Symbol, budget: list[int] | None = None) -> dict[str, Any]:
-    """`expr` as nested {"n"|"v"|"op"|"f"} nodes. Raises on anything not whitelisted."""
+def to_tree(
+    expr: Any, variables: list[sympy.Symbol], budget: list[int] | None = None
+) -> dict[str, Any]:
+    """`expr` as nested {"n"|"v"|"op"|"f"} nodes. Raises on anything not whitelisted.
+    {"v": 1} is the first variable and {"v": 2} the second."""
     budget = budget if budget is not None else [MAX_NODES]
     budget[0] -= 1
     if budget[0] < 0:
         raise NotPlottableError("la expresión es demasiado larga para graficarla")
 
     def children() -> list[dict[str, Any]]:
-        return [to_tree(arg, variable, budget) for arg in expr.args]
+        return [to_tree(arg, variables, budget) for arg in expr.args]
 
-    if expr == variable:
-        return {"v": 1}
+    if expr in variables:
+        return {"v": variables.index(expr) + 1}
     if isinstance(expr, sympy.Symbol):
         raise NotPlottableError(f"no sé cuánto vale «{expr}»")
     if expr.is_number:
@@ -111,12 +118,13 @@ def _curve(parsed: Any, subject: SubjectConfig) -> tuple[Any, str]:
     return expr, name
 
 
-def plot_of(subject: SubjectConfig, steps: list[Step]) -> dict[str, Any]:
+def plot_of(subject: SubjectConfig, steps: list[Step], surfaces: bool = False) -> dict[str, Any]:
     """The first step that can be drawn, as plain data for the notebook.
 
-    Returns {"plottable": True, latex, label, variable, tree} or
-    {"plottable": False, reason}: the reason is the first step's, since that
-    is the equation the student meant.
+    Returns {"plottable": True, latex, label, variable, tree}, with `variable2`
+    too when it is a surface, or {"plottable": False, reason}: the reason is the
+    first step's, since that is the equation the student meant. `surfaces` is
+    whether the notebook asking knows how to draw them.
     """
     reasons: list[str] = []
     for step in steps:
@@ -129,13 +137,20 @@ def plot_of(subject: SubjectConfig, steps: list[Step]) -> dict[str, Any]:
         try:
             expr, label = _curve(parsed, subject)
             free = sorted(expr.free_symbols, key=str)
-            if len(free) > 1:
+            surface = (
+                surfaces
+                and len(free) == 2
+                and {str(s) for s in free} <= SURFACE_AXES | set(subject.independent_vars)
+            )
+            if len(free) > 1 and not surface:
                 names = ", ".join(str(s) for s in free)
                 raise NotPlottableError(
                     f"tiene más de una variable ({names}): dale un valor a las demás"
                 )
-            variable = free[0] if free else sympy.Symbol(subject.independent_vars[0])
-            tree = to_tree(expr, variable)
+            variables = free or [sympy.Symbol(subject.independent_vars[0])]
+            tree = to_tree(expr, variables)
+            if surface and label == "y" and not isinstance(parsed, sympy.Equality):
+                label = "z"  # a bare expression: the height gets the usual name
         except NotPlottableError as exc:
             reasons.append(str(exc))
             continue
@@ -143,7 +158,8 @@ def plot_of(subject: SubjectConfig, steps: list[Step]) -> dict[str, Any]:
             "plottable": True,
             "latex": step.latex,
             "label": label,
-            "variable": str(variable),
+            "variable": str(variables[0]),
+            **({"variable2": str(variables[1])} if surface else {}),
             "tree": tree,
         }
     reason = reasons[0] if reasons else "no encontré una ecuación legible en la selección"
@@ -151,8 +167,8 @@ def plot_of(subject: SubjectConfig, steps: list[Step]) -> dict[str, Any]:
 
 
 def plot_in_process(
-    subject_data: dict[str, Any], steps_data: list[dict[str, Any]]
+    subject_data: dict[str, Any], steps_data: list[dict[str, Any]], surfaces: bool = False
 ) -> dict[str, Any]:
     """Entry point for the timeout worker: only JSON-able values cross the boundary."""
     subject = SubjectConfig.model_validate(subject_data)
-    return plot_of(subject, [Step.model_validate(s) for s in steps_data])
+    return plot_of(subject, [Step.model_validate(s) for s in steps_data], surfaces)

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
+import anthropic
+import httpx
 import pytest
 
 from app.llm.anthropic_provider import AnthropicProvider
@@ -266,3 +268,31 @@ def test_positions_are_asked_for_with_their_own_schema():
     provider, messages = provider_with(RecognitionPayload(steps=[]))
     provider.extract_steps(image, PROMPT, "read")
     assert messages.request["output_format"] is RecognitionPayload
+
+
+@pytest.mark.parametrize(
+    ("status", "message", "said"),
+    [
+        (400, "Your credit balance is too low to access the Anthropic API.", "no tiene saldo"),
+        (401, "invalid x-api-key", "rechazó la clave"),
+        (429, "rate limited", "Intenta en un minuto"),
+        (529, "Overloaded", "saturado"),
+        # Nothing we know how to explain: Anthropic's own words, so it can be reported.
+        (400, "messages.0: something else", "respondió 400: messages.0: something else"),
+    ],
+)
+def test_what_anthropic_refuses_is_explained(status, message, said):
+    provider, messages = provider_with(None)
+
+    def refuse(**_):
+        request = httpx.Request("POST", "https://api.anthropic.com/v1/messages")
+        body = {"type": "error", "error": {"type": "some_error", "message": message}}
+        raise anthropic.APIStatusError(
+            f"Error code: {status} - {body}",
+            response=httpx.Response(status, request=request),
+            body=body,
+        )
+
+    messages.parse = refuse
+    with pytest.raises(ProviderError, match=said):
+        provider.restructure_step(PROMPT, "the instruction")

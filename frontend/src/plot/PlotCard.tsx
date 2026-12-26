@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { SavedPlot } from "../db";
-import { Latex } from "../review/ReviewPanel";
+import { CardFrame } from "./CardFrame";
 import { evaluate, fitView, formatValue, niceTicks, panView, sampleCurve, zoomView, type PlotView } from "./evaluate";
 
 /** Size of the drawing, in CSS px. */
@@ -96,11 +96,9 @@ export function PlotCard({ plot, pinned, onPin, onView, onClose }: {
   const canvas = useRef<HTMLCanvasElement>(null);
   const [view, setView] = useState(plot.view);
   const [probe, setProbe] = useState<number | null>(null);
-  const [place, setPlace] = useState({ right: 16, top: 76 });
   // Fingers on the drawing: one scrolls, two zoom. Kept outside React state: it changes per event.
   const touches = useRef(new Map<number, { x: number; y: number }>());
   const moved = useRef(false);
-  const grip = useRef<{ x: number; y: number; right: number; top: number } | null>(null);
 
   useEffect(() => {
     if (canvas.current) draw(canvas.current, plot, view, probe);
@@ -151,25 +149,11 @@ export function PlotCard({ plot, pinned, onPin, onView, onClose }: {
     setProbe(null);
     onView(next);
   };
-  const dragStart = (e: React.PointerEvent) => {
-    e.currentTarget.setPointerCapture(e.pointerId);
-    grip.current = { x: e.clientX, y: e.clientY, ...place };
-  };
-  const dragMove = (e: React.PointerEvent) => {
-    const g = grip.current;
-    if (g) setPlace({ right: Math.max(0, g.right - (e.clientX - g.x)), top: Math.max(0, g.top + (e.clientY - g.y)) });
-  };
   const value = probe === null ? null : evaluate(plot.tree, probe);
   const rows = Array.from({ length: 9 }, (_, i) => view.x0 + ((view.x1 - view.x0) * i) / 8);
 
   return (
-    <aside className="plot-card" style={place} aria-label="Gráfica">
-      <header onPointerDown={dragStart} onPointerMove={dragMove} onPointerUp={() => (grip.current = null)}>
-        <h3>Gráfica</h3>
-        <button type="button" className="quiet" aria-pressed={pinned} onPointerDown={(e) => e.stopPropagation()} onClick={onPin}>{pinned ? "Fijada" : "Fijar"}</button>
-        <button type="button" className="quiet" aria-label="Cerrar gráfica" onPointerDown={(e) => e.stopPropagation()} onClick={onClose}>✕</button>
-      </header>
-      <Latex source={plot.latex} />
+    <CardFrame latex={plot.latex} pinned={pinned} onPin={onPin} onClose={onClose}>
       <canvas
         ref={canvas}
         style={{ width: W, height: H }}
@@ -208,7 +192,6 @@ export function PlotCard({ plot, pinned, onPin, onView, onClose }: {
           </tbody>
         </table>
       </details>
-      <p className="muted">Calculada a partir de la ecuación como se leyó. Si no es la tuya, la lectura falló: bórrala y grafica de nuevo.</p>
-    </aside>
+    </CardFrame>
   );
 }

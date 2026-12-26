@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { db, loadPages, type Review, type SavedPlot } from "../db";
+import { db, loadPages, type Photo, type Review, type SavedPlot } from "../db";
 import { fitView, type PlotView } from "../plot/evaluate";
 import { PlotCard } from "../plot/PlotCard";
 import { PlotsPanel } from "../plot/PlotsPanel";
+import { START } from "../plot/surface";
+import { SurfaceCard } from "../plot/SurfaceCard";
 import { ExportDialog } from "../export/ExportDialog";
 import { useLiveQuery } from "dexie-react-hooks";
 import { getChat, isUnreachable, loadConfig, postCheck, postPlot, postCorrection, postExplain, postHint, postSolve, streamChat, type ChatMessage, type CheckResponse } from "../review/api";
@@ -10,7 +12,7 @@ import { enqueue, sendQueued, toReview } from "../review/queue";
 import { recoverReviews } from "../backup/archive";
 import { markPending } from "../backup/sync";
 import { ImportError } from "../export/notebook";
-import { insertFiles } from "../import/document";
+import { insertFiles, loosenBackground, photosFrom } from "../import/document";
 import { addCell, CellLayer, type CellLayerHandle } from "../python/CellLayer";
 import { changeInBank, followReview, refreshBank, removeFromBank, saveToBank } from "../errors/bank";
 import { ExerciseBar } from "../practice/ExerciseBar";
@@ -20,7 +22,9 @@ import { mergeReview } from "../review/merge";
 import { ReviewPanel, type ReviewState } from "../review/ReviewPanel";
 import { SettingsDialog } from "../review/SettingsDialog";
 import { deletePage, movePage } from "../library/actions";
+import { CropDialog } from "./CropDialog";
 import { NotebookCanvas, type Tool } from "./NotebookCanvas";
+import { cropped } from "./photos";
 import { afterDoubleTap, onPencilDoubleTap } from "../native/pencil";
 import { PagesPanel } from "./PagesPanel";
 import { loadPrefs, savePrefs } from "./prefs";
@@ -68,9 +72,11 @@ export function CanvasView({ notebookId, startPageId, openReviewId, split, onErr
   const [scribble, setScribble] = useState(prefs.scribble);
   const [pagesOpen, setPagesOpen] = useState(false);
   const [where, setWhere] = useState({ current: 1, total: 1 });
-  const [state, setState] = useState({ canUndo: false, canRedo: false, hasSelection: false });
+  const [state, setState] = useState<{ canUndo: boolean; canRedo: boolean; hasSelection: boolean; photo: Photo | null }>({ canUndo: false, canRedo: false, hasSelection: false, photo: null });
+  const [cropping, setCropping] = useState<Photo | null>(null);
   const layer = useRef<CellLayerHandle>(null);
   const filePicker = useRef<HTMLInputElement>(null);
+  const photoPicker = useRef<HTMLInputElement>(null);
   const [importing, setImporting] = useState("");
   const placeRef = useRef(onPlace);
   placeRef.current = onPlace;
@@ -94,8 +100,9 @@ export function CanvasView({ notebookId, startPageId, openReviewId, split, onErr
     const subject = notebook && (await db.subjects.get(notebook.subject_id));
     return !!(subject && (await db.semesters.get(subject.semester_id))?.archived);
   }, [notebookId]) ?? false;
-  // Python cells of this notebook, over the paper.
-  const cells = useLiveQuery(() => db.cells.where("notebook_id").equals(notebookId).toArray(), [notebookId]) ?? [];
+  // Python cells of this notebook, over the paper. The photos go under the ink: the canvas draws those.
+  const cells = useLiveQuery(() => db.cells.where("notebook_id").equals(notebookId).filter((c) => !c.picture).toArray(), [notebookId]) ?? [];
+  const pictured = useLiveQuery(async () => (await loadPages(notebookId)).map((p) => !!p.asset_id), [notebookId])?.[where.current - 1];
   useEffect(() => {
     // Reviews made on another device since: they are on the server, not in the notebook. Best effort.
     const config = loadConfig();
@@ -249,6 +256,7 @@ export function CanvasView({ notebookId, startPageId, openReviewId, split, onErr
       const saved: SavedPlot = {
         id: crypto.randomUUID(), notebook_id: notebookId, page_id: snapshot.pageId, created_at: Date.now(),
         latex: found.latex, label: found.label, variable: found.variable, tree: found.tree, view: fitView(found.tree),
+        ...(found.variable2 ? { variable2: found.variable2, surface: START } : {}),
       };
       await db.plots.put(saved);
       setGraphPinned(false);
@@ -342,6 +350,17 @@ export function CanvasView({ notebookId, startPageId, openReviewId, split, onErr
       .catch((error) => onError(error instanceof ImportError ? error.message : "No se pudo importar el archivo."))
       .finally(() => setImporting(""));
   };
+  /** Photos on the page in view, where it is being looked at. */
+  const addPhotos = (input: HTMLInputElement) => {
+    const files = [...(input.files ?? [])], at = canvas.current?.centre();
+    input.value = "";
+    if (!files.length || !at) return;
+    setImporting("Agregando la foto…");
+    photosFrom(files, notebookId, at)
+      .then((photos) => photos.forEach((photo) => canvas.current?.addPhoto(photo)))
+      .catch((error) => onError(error instanceof ImportError ? error.message : "No se pudo agregar la foto. Revisa el espacio libre del iPad."))
+      .finally(() => setImporting(""));
+  };
   /** `changes` marks what alters the notebook or how it is written on: left out of an archived one. */
   const allMenu: { label: string; run: () => void; danger?: boolean; changes?: boolean }[] = [
     { label: "Revisar la página completa", run: () => void review(true) },
@@ -355,7 +374,9 @@ export function CanvasView({ notebookId, startPageId, openReviewId, split, onErr
         if (at) void addCell(notebookId, at).catch(failed("agregar la celda"));
       },
     },
-    { changes: true, label: "Agregar PDF o imágenes aquí…", run: () => filePicker.current?.click() },
+    { changes: true, label: "Agregar foto a esta hoja…", run: () => photoPicker.current?.click() },
+    { changes: true, label: "Agregar PDF o imágenes como hojas…", run: () => filePicker.current?.click() },
+    ...(pictured ? [{ changes: true, label: "Soltar la imagen de esta hoja para moverla o recortarla", run: onPage(loosenBackground, "soltar la imagen") }] : []),
     {
       label: "Hojas relacionadas",
       run: () => {
@@ -401,6 +422,21 @@ export function CanvasView({ notebookId, startPageId, openReviewId, split, onErr
       </div>
       {cells.length > 0 && pageIds && <CellLayer ref={layer} cells={cells} pageIds={pageIds} view={() => canvas.current?.at} readOnly={readOnly} />}
       <input ref={filePicker} type="file" hidden multiple accept="application/pdf,.pdf,image/*" onChange={(e) => insert(e.currentTarget)} />
+      <input ref={photoPicker} type="file" hidden multiple accept="image/*" onChange={(e) => addPhotos(e.currentTarget)} />
+      {state.photo && !readOnly && (
+        <div className="photo-bar" role="toolbar" aria-label="Foto seleccionada">
+          <button type="button" onClick={() => setCropping(state.photo)}>Recortar</button>
+          <button type="button" onClick={() => canvas.current?.turnPhoto()}>Girar 90°</button>
+          <button type="button" onClick={() => canvas.current?.stackPhoto(1)}>Al frente</button>
+          <button type="button" onClick={() => canvas.current?.stackPhoto(-1)}>Al fondo</button>
+          <button type="button" onClick={() => canvas.current?.duplicateSelection()}>Duplicar</button>
+          <button type="button" className="danger" onClick={() => canvas.current?.deleteSelection()}>Borrar</button>
+          <button type="button" className="primary" onClick={() => canvas.current?.deselect()}>Listo</button>
+        </div>
+      )}
+      {cropping && (
+        <CropDialog photo={cropping} onDone={(crop) => canvas.current?.changePhoto((p) => (p.id === cropping.id ? cropped(p, crop) : p))} onClose={() => setCropping(null)} />
+      )}
       <div className="page-indicator" aria-live="off">
         Página {where.current} de {where.total}
       </div>
@@ -426,13 +462,24 @@ export function CanvasView({ notebookId, startPageId, openReviewId, split, onErr
           canvas.current?.cycleBackground();
           markPending(notebookId);
         }}
+        onPhoto={() => photoPicker.current?.click()}
         onLibrary={onLibrary}
         menu={menu}
       />
       {readOnly && <div className="banner readonly" role="status">Semestre archivado: este cuaderno es de solo lectura.</div>}
       {importing && <div className="banner" role="status">{importing}</div>}
       {plotting && <div className="banner" role="status">Leyendo la ecuación para graficarla…</div>}
-      {graph && (
+      {graph?.variable2 && (
+        <SurfaceCard
+          key={graph.id}
+          plot={graph}
+          pinned={graphPinned}
+          onPin={() => setGraphPinned((p) => !p)}
+          onView={(surface) => void db.plots.update(graph.id, { surface })}
+          onClose={() => setGraph(null)}
+        />
+      )}
+      {graph && !graph.variable2 && (
         <PlotCard
           key={graph.id}
           plot={graph}

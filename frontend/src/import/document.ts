@@ -5,7 +5,8 @@
 import { PAGE_H, PAGE_W } from "../canvas/view";
 import { announce } from "../backup/live";
 import { markPending } from "../backup/sync";
-import { db, loadPages, type Asset, type Page } from "../db";
+import { db, loadPages, type Asset, type Page, type Photo } from "../db";
+import { placed } from "../canvas/photos";
 import { addNotebook, ImportError, importNotebookFile } from "../export/notebook";
 
 /** Dots per page unit: about 180 per inch, sharp enough to read zoomed in and light enough for a long PDF. */
@@ -83,6 +84,60 @@ async function readPdf(file: File, add: (sheet: Sheet) => void, progress: Progre
     await task.destroy().catch(() => {});
     port.terminate();
   }
+}
+
+/** Longest side of a photo put on a page, in pixels: sharp when it is cropped and enlarged, and some 12 MB once decoded. */
+const PHOTO_EDGE = 2000;
+
+/** Photos to put on a page, around a point of it. Each one can then be moved, stretched, turned and cropped. */
+export async function photosFrom(files: File[], notebookId: string, at: { pageId: string; x: number; y: number }): Promise<Photo[]> {
+  const photos: Photo[] = [];
+  for (const [i, file] of files.entries()) {
+    const picture = await createImageBitmap(file).catch(() => {
+      throw new ImportError(`No se pudo abrir la imagen «${file.name}».`);
+    });
+    const k = Math.min(1, PHOTO_EDGE / Math.max(picture.width, picture.height));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(picture.width * k));
+    canvas.height = Math.max(1, Math.round(picture.height * k));
+    const ctx = canvas.getContext("2d")!, type = file.type === "image/png" ? "image/png" : "image/jpeg";
+    ctx.imageSmoothingQuality = "high";
+    ctx.drawImage(picture, 0, 0, canvas.width, canvas.height);
+    picture.close();
+    // Several at once are laid out as a fan, so that each can be seen and picked up.
+    const { h, ...place } = placed(canvas.width, canvas.height, [at.x + i * 18, at.y + i * 18]);
+    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, type, 0.88));
+    canvas.width = canvas.height = 0;
+    if (!blob) throw new ImportError("No hay memoria suficiente para agregar la foto.");
+    const asset: Asset = { id: crypto.randomUUID(), type, data: await blob.arrayBuffer() };
+    await db.assets.add(asset);
+    photos.push({
+      id: crypto.randomUUID(), notebook_id: notebookId, page_id: at.pageId, ...place, code: "", output: null, updated_at: Date.now(),
+      picture: { asset_id: asset.id, h, crop: [0, 0, 1, 1], angle: 0, z: 0 },
+    });
+  }
+  return photos;
+}
+
+/** The picture a page is written on becomes a photo on it, to be moved, cropped or removed like any other. */
+export async function loosenBackground(pageId: string): Promise<Photo | null> {
+  const found = await db.transaction("rw", db.pages, db.cells, async () => {
+    const page = await db.pages.get(pageId);
+    if (!page?.asset_id) return null;
+    const { asset_id, ...rest } = page;
+    const photo: Photo = {
+      id: crypto.randomUUID(), notebook_id: page.notebook_id, page_id: pageId, x: 0, y: 0, w: PAGE_W, code: "", output: null, updated_at: Date.now(),
+      picture: { asset_id, h: PAGE_H, crop: [0, 0, 1, 1], angle: 0, z: 0 },
+    };
+    await db.pages.put(rest);
+    await db.cells.add(photo);
+    return photo;
+  });
+  if (found) {
+    announce(found.notebook_id, { pages: await loadPages(found.notebook_id) });
+    markPending(found.notebook_id);
+  }
+  return found;
 }
 
 async function readImage(file: File): Promise<Sheet> {

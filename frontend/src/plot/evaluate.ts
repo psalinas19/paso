@@ -4,7 +4,8 @@
 
 export type PlotTree =
   | { n: number }
-  | { v: 1 }
+  /** The first variable, or the second one of a surface. */
+  | { v: 1 | 2 }
   | { op: "+" | "*" | "^"; args: PlotTree[] }
   | { f: string; args: PlotTree[] };
 
@@ -23,12 +24,12 @@ const FUNCTIONS: Record<string, (x: number) => number> = {
   heaviside: (x) => (x > 0 ? 1 : x < 0 ? 0 : 0.5),
 };
 
-/** The value of the expression at `x`, or NaN where it has no real value. */
-export function evaluate(tree: PlotTree, x: number): number {
+/** The value of the expression at `x` (and `y`, for a surface), or NaN where it has no real value. */
+export function evaluate(tree: PlotTree, x: number, y = NaN): number {
   if ("n" in tree) return tree.n;
-  if ("v" in tree) return x;
+  if ("v" in tree) return tree.v === 1 ? x : tree.v === 2 ? y : NaN;
   if ("op" in tree) {
-    const args = tree.args.map((arg) => evaluate(arg, x));
+    const args = tree.args.map((arg) => evaluate(arg, x, y));
     if (tree.op === "+") return args.reduce((sum, value) => sum + value, 0);
     if (tree.op === "*") return args.reduce((product, value) => product * value, 1);
     return args.length === 2 ? Math.pow(args[0], args[1]) : NaN;
@@ -36,7 +37,7 @@ export function evaluate(tree: PlotTree, x: number): number {
   // An operation this version does not know: draw nothing rather than something else.
   // (hasOwn, so a name like "constructor" cannot reach anything but this table.)
   if (!Object.hasOwn(FUNCTIONS, tree.f) || tree.args.length !== 1) return NaN;
-  return FUNCTIONS[tree.f](evaluate(tree.args[0], x));
+  return FUNCTIONS[tree.f](evaluate(tree.args[0], x, y));
 }
 
 /**

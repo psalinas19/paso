@@ -3,8 +3,9 @@
 // Plain imperative code on purpose. Ink, pan and zoom change on every pointer
 // event; routing them through React state would re-render per event and add
 // latency. React only owns the toolbar and talks to this class through methods.
+import { liveQuery } from "dexie";
 import { announce, follow, type LiveChange } from "../backup/live";
-import { db, loadPages, loadStrokes, type Page, type Review } from "../db";
+import { db, isPhoto, loadPages, loadStrokes, type Page, type Photo, type Review } from "../db";
 import { MARK_RADIUS, markAnchor, markAt, marksFor, type Mark, type MarkTone } from "../review/marks";
 import { selectionFrame } from "../review/frame";
 import { STROKE_FORMAT_VERSION, type Point, type Stroke } from "../strokes/format";
@@ -12,6 +13,7 @@ import { boxOf, fractionInside, hitsStroke, inBox, unionBox, type Box, type XY }
 import { outlinePoints, svgPath } from "../strokes/outline";
 import { adjustShape, recognizeShape, shapePoints, type Shape } from "../strokes/shapes";
 import { handlesOf, isScribble, scaleFactors, scribbleTargets, tapCommand, type Axes } from "./gestures";
+import { draggedAngle, drawPhoto, inLasso, inOrder, photoAt, photoBox, transformed, withAngle } from "./photos";
 import { loadPicture, pictureOf } from "./pictures";
 import { BACKGROUND_COLOR, BACKGROUND_LINE_WIDTH, backgroundLines, clampView, fitWidth, PAGE_H, PAGE_W, toPage, viewAtPage, zoomAt, type View } from "./view";
 
@@ -22,7 +24,8 @@ export type Tool =
 
 export interface CanvasEvents {
   onError(message: string): void;
-  onState(state: { canUndo: boolean; canRedo: boolean; hasSelection: boolean }): void;
+  /** `photo` is the one selected, when a single photo is all there is in the selection. */
+  onState(state: { canUndo: boolean; canRedo: boolean; hasSelection: boolean; photo: Photo | null }): void;
   /** The one-shot eraser removed something and the pen lifted: go back to the pen. */
   onEraseEnd(): void;
   /** The page at the centre of the screen changed, or pages were added. Both 1-based counts. */
@@ -53,6 +56,11 @@ const TOUCH_ID = -1000;
 const HOLD_RADIUS = 12;
 const ERASER_RADIUS = 10; // screen px
 const HANDLE_RADIUS = 18; // screen px, touch target of a selection corner
+const KNOB = 34; // screen px from a photo to the knob that turns it
+/** A tap of a finger picks a photo up only if the pen has been away this long: a hand arriving to write is no tap. */
+const PEN_AWAY_MS = 1500;
+/** A lasso this small, in screen px, is a tap. */
+const TAP_LASSO = 10;
 const SELECT_COLOR = "#1d4ed8";
 const DUPLICATE_OFFSET = 14; // page units: one grid square down and right
 
@@ -76,12 +84,17 @@ interface PageState {
 interface Op {
   before: Stroke[];
   after: Stroke[];
+  /** The same for photos. */
+  photos?: { before: Photo[]; after: Photo[] };
 }
 
 interface Selection {
   page: number;
   items: Drawn[];
+  photos: Photo[];
   box: Box;
+  /** Picked up without the lasso, by touching a photo: the pen writes as always anywhere else. */
+  loose?: boolean;
 }
 
 type Current =
@@ -89,6 +102,8 @@ type Current =
   | { mode: "erase"; id: number; last: XY; at: XY; removed: Stroke[] }
   | { mode: "lasso"; id: number; page: number; points: XY[] }
   | { mode: "move" | "scale"; id: number; start: XY; now: XY; anchor: XY; axes: Axes }
+  /** Turning a photo by its knob. */
+  | { mode: "turn"; id: number; start: XY; now: XY }
   /** The pen came down on a review mark: a tap opens it, and no ink is laid. */
   | { mode: "mark"; id: number; start: XY; mark: PlacedMark };
 
@@ -180,7 +195,13 @@ export class NotebookCanvas {
   private tool: Tool = { kind: "pen", color: "#111111", size: 1.8 };
   private current: Current | null = null;
   private selection: Selection | null = null;
-  private hidden = new Set<string>(); // strokes shown on the overlay while being moved
+  private hidden = new Set<string>(); // strokes and photos shown on the overlay while being moved
+  /** The photos of the notebook, on whatever page, from the lowest to the highest. */
+  private photos: Photo[] = [];
+  /** Changes to photos on their way to the database: what it says meanwhile is old. */
+  private saving = 0;
+  private stale = false;
+  private unwatch: { unsubscribe(): void };
   private undoStack: Op[] = [];
   private redoStack: Op[] = [];
   private touches = new Map<number, XY>(); // fingers taking part in pan/zoom
@@ -244,6 +265,11 @@ export class NotebookCanvas {
     this.watcher = new ResizeObserver(this.resize);
     this.watcher.observe(host);
     this.unfollow = follow(notebookId, (change, source) => source !== this && this.receive(change));
+    // Photos arrive the same way whoever changed them: this surface, the other half of the screen or another device.
+    this.unwatch = liveQuery(() => this.readPhotos()).subscribe({
+      next: (photos) => this.takePhotos(photos),
+      error: () => events.onError("No se pudieron cargar las fotos de este cuaderno."),
+    });
     loadPages(notebookId).then(
       (pages) => {
         if (this.disposed) return;
@@ -277,6 +303,7 @@ export class NotebookCanvas {
     }
     this.watcher.disconnect();
     this.unfollow();
+    this.unwatch.unsubscribe();
   }
 
   // --- commands from the toolbar -------------------------------------------
@@ -317,17 +344,18 @@ export class NotebookCanvas {
   duplicateSelection() {
     const sel = this.selection;
     if (!sel) return;
-    const now = Date.now();
+    const now = Date.now(), top = Math.max(0, ...this.photos.map((p) => p.picture.z));
+    const photos = inOrder(sel.photos).map((p, i): Photo => ({
+      ...p, id: crypto.randomUUID(), x: p.x + DUPLICATE_OFFSET, y: p.y + DUPLICATE_OFFSET, picture: { ...p.picture, z: top + 1 + i },
+    }));
     const copies = sel.items.map((d, i): Stroke => ({
       ...d.stroke,
       id: crypto.randomUUID(),
       points: d.stroke.points.map(([x, y, pr]): Point => [x + DUPLICATE_OFFSET, y + DUPLICATE_OFFSET, pr]),
       created_at: now + i, // on top, in the same order as the originals
     }));
-    this.commit({ before: [], after: copies });
-    const ids = new Set(copies.map((s) => s.id));
-    const items = this.pages[sel.page].drawn.filter((d) => ids.has(d.stroke.id));
-    this.select({ page: sel.page, items, box: unionBox(items.map((d) => d.box)) });
+    this.commit({ before: [], after: copies, photos: { before: [], after: photos } });
+    this.reselect(sel, copies, photos);
     this.growIfLastHasInk();
   }
 
@@ -335,7 +363,7 @@ export class NotebookCanvas {
     const op = this.undoStack.pop();
     if (!op) return;
     this.select(null);
-    this.apply({ before: op.after, after: op.before });
+    this.apply({ before: op.after, after: op.before, photos: op.photos && { before: op.photos.after, after: op.photos.before } });
     this.redoStack.push(op);
     this.emit();
   }
@@ -351,9 +379,112 @@ export class NotebookCanvas {
 
   deleteSelection() {
     if (!this.selection) return;
-    const before = this.selection.items.map((d) => d.stroke);
+    const before = this.selection.items.map((d) => d.stroke), photos = this.selection.photos;
     this.select(null);
-    this.commit({ before, after: [] });
+    this.commit({ before, after: [], photos: { before: photos, after: [] } });
+  }
+
+  // --- photos --------------------------------------------------------------
+
+  private async readPhotos(): Promise<Photo[]> {
+    return (await db.cells.where("notebook_id").equals(this.notebookId).toArray()).filter(isPhoto);
+  }
+
+  /** What the database says the photos are. Not under the pen, and not while it is about to be told otherwise. */
+  private takePhotos(photos: Photo[]) {
+    if (this.disposed) return;
+    this.stale = !!this.current || this.saving > 0;
+    if (this.stale) return;
+    const now = new Map(photos.map((p) => [p.id, p]));
+    this.photos = inOrder(photos);
+    // Changed or deleted elsewhere while it was selected here.
+    if (this.selection?.photos.some((p) => now.get(p.id)?.updated_at !== p.updated_at)) this.select(null);
+    this.invalidate();
+    this.growIfLastHasInk();
+  }
+
+  private refreshPhotos() {
+    if (this.stale && !this.current && !this.saving) this.readPhotos().then((photos) => this.takePhotos(photos), () => {});
+  }
+
+  private photosOn(page: number): Photo[] {
+    const id = this.pages[page]?.page.id;
+    return this.photos.filter((p) => p.page_id === id);
+  }
+
+  /** Put a new photo on its page, on top of the others and selected, ready to be moved. */
+  addPhoto(photo: Photo) {
+    const page = this.pages.findIndex((p) => p.page.id === photo.page_id);
+    if (page < 0) return;
+    const top = Math.max(0, ...this.photos.map((p) => p.picture.z));
+    const added = { ...photo, picture: { ...photo.picture, z: top + 1 } };
+    this.commit({ before: [], after: [], photos: { before: [], after: [added] } });
+    this.reselect({ page, loose: true }, [], [added]);
+    this.growIfLastHasInk();
+  }
+
+  /** Change the selected photo: crop it, turn it, show it all. */
+  changePhoto(change: (photo: Photo) => Photo) {
+    const sel = this.selection;
+    if (!sel || sel.items.length || sel.photos.length !== 1) return;
+    const after = change(sel.photos[0]);
+    this.commit({ before: [], after: [], photos: { before: sel.photos, after: [after] } });
+    this.reselect(sel, [], [after]);
+  }
+
+  turnPhoto() {
+    this.changePhoto((p) => withAngle(p, p.picture.angle + 90));
+  }
+
+  /** Over (1) or under (-1) every other photo. All of them stay under the ink. */
+  stackPhoto(to: 1 | -1) {
+    const all = this.photos.map((p) => p.picture.z);
+    this.changePhoto((p) => ({ ...p, picture: { ...p.picture, z: to > 0 ? Math.max(...all) + 1 : Math.min(...all) - 1 } }));
+  }
+
+  deselect() {
+    this.select(null);
+  }
+
+  /** Select these strokes and photos of a page as they are now. */
+  private reselect(from: Pick<Selection, "page" | "loose">, strokes: Stroke[], photos: Photo[]) {
+    const ids = new Set(strokes.map((s) => s.id)), pictures = new Set(photos.map((p) => p.id));
+    const items = this.pages[from.page].drawn.filter((d) => ids.has(d.stroke.id));
+    const now = this.photos.filter((p) => pictures.has(p.id));
+    this.select(items.length || now.length ? { ...from, items, photos: now, box: unionBox([...items.map((d) => d.box), ...now.map(photoBox)]) } : null);
+  }
+
+  /** A tap on a photo selects it; anywhere else it lets go of the one selected. */
+  private tapPhoto(at: XY): boolean {
+    if (this.readOnly) return false;
+    const [x, docY] = toPage(this.view, ...at), page = this.pageAt(docY);
+    const photo = photoAt(this.photosOn(page), x, docY - page * PITCH);
+    if (photo) this.reselect({ page, loose: this.tool.kind !== "lasso" }, [], [photo]);
+    else if (this.selection?.photos.length) this.select(null);
+    return !!photo;
+  }
+
+  private drawPhotos(ctx: CanvasRenderingContext2D, photos: Photo[]) {
+    for (const photo of photos) {
+      const bitmap = pictureOf(photo.picture.asset_id, () => !this.disposed && this.invalidate());
+      if (bitmap) drawPhoto(ctx, photo, bitmap);
+      else {
+        // Not on this device yet: its place is kept.
+        const [x0, y0, x1, y1] = photoBox(photo);
+        ctx.fillStyle = "#eef1f6";
+        ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
+      }
+    }
+  }
+
+  /** Where the knob that turns the selected photo is on screen, or null when it is not one photo alone. */
+  private knob(): XY | null {
+    const sel = this.selection;
+    if (!sel || sel.items.length || sel.photos.length !== 1) return null;
+    const middle = (sel.box[0] + sel.box[2]) / 2;
+    const [x, top] = this.toScreen(sel.page, [middle, sel.box[1]]), [, bottom] = this.toScreen(sel.page, [middle, sel.box[3]]);
+    // Above it, unless the toolbar is there.
+    return top - KNOB > 90 ? [x, top - KNOB] : [x, bottom + KNOB];
   }
 
   /** Grid -> ruled -> blank, for the page at the centre of the screen. */
@@ -401,7 +532,7 @@ export class NotebookCanvas {
       this.pages = change.pages.map((page) => ({ ...(old.get(page.id) ?? { drawn: [], loaded: false }), page }));
       // Undoing must not write on a page that is no longer there.
       const there = new Set(this.pages.map((p) => p.page.id));
-      const possible = (op: Op) => [...op.before, ...op.after].every((s) => there.has(s.page_id));
+      const possible = (op: Op) => [...op.before, ...op.after, ...(op.photos?.before ?? []), ...(op.photos?.after ?? [])].every((s) => there.has(s.page_id));
       this.undoStack = this.undoStack.filter(possible);
       this.redoStack = this.redoStack.filter(possible);
       // The page being looked at stays where it is, whatever came or went above it.
@@ -439,8 +570,8 @@ export class NotebookCanvas {
   /** The same, for everything written on the page in view (SPEC 6.1). Null when it is blank. */
   pageSnapshot(): ReturnType<NotebookCanvas["selectionSnapshot"]> {
     const index = this.pageAt(toPage(this.view, 0, this.host.clientHeight / 2)[1]);
-    const items = this.pages[index]?.drawn ?? [];
-    return items.length ? this.snapshot(items, index, unionBox(items.map((d) => d.box))) : null;
+    const items = this.pages[index]?.drawn ?? [], photos = this.photosOn(index);
+    return items.length || photos.length ? this.snapshot(items, index, unionBox([...items.map((d) => d.box), ...photos.map(photoBox)])) : null;
   }
 
   /** Where on screen a mark is now, or null if it is not drawn any more. */
@@ -461,9 +592,11 @@ export class NotebookCanvas {
     ctx.fillRect(0, 0, frame.width, frame.height);
     ctx.setTransform(frame.scale, 0, 0, frame.scale, -frame.x * frame.scale, -frame.y * frame.scale);
     const { id: pageId, asset_id } = this.pages[page].page;
-    const image = (asset_id ? loadPicture(asset_id) : Promise.resolve(null)).then((picture) => {
+    const photos = this.photosOn(page);
+    const image = Promise.all([asset_id ? loadPicture(asset_id) : null, ...photos.map((p) => loadPicture(p.picture.asset_id))]).then(([picture, ...bitmaps]) => {
       // The printed page too: what was written on it answers what it says.
       if (picture) ctx.drawImage(picture, 0, 0, PAGE_W, PAGE_H);
+      bitmaps.forEach((bitmap, i) => bitmap && drawPhoto(ctx, photos[i], bitmap));
       for (const d of items) paint(ctx, d.path, d.stroke.color, d.stroke.tool);
       return new Promise<Blob>((resolve, reject) =>
         canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error("No se pudo crear la imagen."))), "image/png"),
@@ -485,7 +618,7 @@ export class NotebookCanvas {
    */
   private growIfLastHasInk() {
     const last = this.pages[this.pages.length - 1];
-    if (!last || !last.loaded || !last.drawn.length) return;
+    if (this.readOnly || !last || !last.loaded || !(last.drawn.length || this.photosOn(this.pages.length - 1).length)) return;
     const page: Page = {
       id: crypto.randomUUID(),
       notebook_id: this.notebookId,
@@ -551,7 +684,7 @@ export class NotebookCanvas {
           const here = new Set(p.drawn.map((d) => d.stroke.id));
           p.drawn.unshift(...strokes.filter((s) => !here.has(s.id) && !p.gone?.has(s.id)).map(makeDrawn));
           p.gone = undefined;
-          if (!this.readOnly) this.growIfLastHasInk();
+          this.growIfLastHasInk();
           this.invalidate();
         },
         () => this.events.onError("No se pudieron cargar los trazos de una página."),
@@ -610,6 +743,7 @@ export class NotebookCanvas {
       drawBackground(ctx, p.page.background);
       const picture = p.page.asset_id && pictureOf(p.page.asset_id, () => !this.disposed && this.invalidate());
       if (picture) ctx.drawImage(picture, 0, 0, PAGE_W, PAGE_H);
+      this.drawPhotos(ctx, this.photosOn(i).filter((photo) => !this.hidden.has(photo.id)));
       for (const d of p.drawn) {
         // Skip strokes outside the screen: zoomed in, most of the page is not drawn.
         if (d.box[2] < x0 || d.box[0] > x1 || d.box[3] < y0 - top || d.box[1] > y1 - top) continue;
@@ -728,10 +862,17 @@ export class NotebookCanvas {
       const o = f(0, 0);
       ctx.save();
       // Preview by transforming the drawing, exact strokes are rebuilt on lift.
+      const moved = sel.photos.map((p) => transformed(p, f));
+      this.drawPhotos(ctx, moved);
       ctx.transform(f(1, 0)[0] - o[0], 0, 0, f(0, 1)[1] - o[1], o[0], o[1]);
       for (const d of sel.items) paint(ctx, d.path, d.stroke.color, d.stroke.tool);
       ctx.restore();
-      box = boxOf([f(box[0], box[1]), f(box[2], box[3])]);
+      box = sel.items.length ? boxOf([f(box[0], box[1]), f(box[2], box[3])]) : unionBox(moved.map(photoBox));
+    }
+    if (c?.mode === "turn") {
+      const turning = withAngle(sel.photos[0], draggedAngle(sel.photos[0], c.start, c.now));
+      this.drawPhotos(ctx, [turning]);
+      box = photoBox(turning);
     }
     ctx.setLineDash([5 / s, 4 / s]);
     ctx.lineWidth = 1.2 / s;
@@ -744,6 +885,23 @@ export class NotebookCanvas {
       ctx.fillRect(x - r, y - r, 2 * r, 2 * r);
       ctx.strokeRect(x - r, y - r, 2 * r, 2 * r);
     }
+    const knob = !c && this.knob();
+    if (knob) {
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      const [x, y] = knob;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(x, y, 11, 0, 2 * Math.PI);
+      ctx.fill();
+      ctx.stroke();
+      // An arrow going round.
+      ctx.beginPath();
+      ctx.arc(x, y, 5, -0.4 * Math.PI, 1.2 * Math.PI);
+      ctx.moveTo(x - 1.5, y - 7.5);
+      ctx.lineTo(x + 1.6, y - 4.8);
+      ctx.lineTo(x - 1.2, y - 2);
+      ctx.stroke();
+    }
   }
 
   // --- history -------------------------------------------------------------
@@ -753,6 +911,7 @@ export class NotebookCanvas {
       canUndo: this.undoStack.length > 0,
       canRedo: this.redoStack.length > 0,
       hasSelection: !!this.selection,
+      photo: this.selection && !this.selection.items.length && this.selection.photos.length === 1 ? this.selection.photos[0] : null,
     });
   }
 
@@ -765,6 +924,8 @@ export class NotebookCanvas {
   /** Replace `before` with `after` in memory, on screen and in IndexedDB. */
   private apply(op: Op) {
     const gone = new Set(op.before.map((s) => s.id));
+    if (op.photos) this.applyPhotos(op.photos);
+    if (!op.before.length && !op.after.length) return;
     this.put(gone, op.after);
     const kept = new Set(op.after.map((s) => s.id));
     db.transaction("rw", db.strokes, async () => {
@@ -772,6 +933,26 @@ export class NotebookCanvas {
       await db.strokes.bulkPut(op.after);
     }).catch(() => this.events.onError("No se pudo guardar el último cambio. Revisa el espacio libre del iPad."));
     this.tell({ strokes: op.after, goneStrokes: [...gone].filter((id) => !kept.has(id)) });
+  }
+
+  private applyPhotos({ before, after }: NonNullable<Op["photos"]>) {
+    if (!before.length && !after.length) return;
+    const kept = new Set(after.map((p) => p.id)), gone = before.filter((p) => !kept.has(p.id)).map((p) => p.id);
+    // Undone or done again, it is the latest thing that happened to them: other devices go by the date.
+    const now = Date.now(), put = after.map((p) => ({ ...p, updated_at: now }));
+    this.photos = inOrder([...this.photos.filter((p) => !kept.has(p.id) && !gone.includes(p.id)), ...put]);
+    this.saving += 1;
+    this.stale = true;
+    db.transaction("rw", db.cells, async () => {
+      await db.cells.bulkDelete(gone);
+      await db.cells.bulkPut(put);
+    })
+      .catch(() => this.events.onError("No se pudo guardar el cambio de la foto. Revisa el espacio libre del iPad."))
+      .finally(() => {
+        this.saving -= 1;
+        this.refreshPhotos();
+      });
+    this.invalidate();
   }
 
   private commit(op: Op) {
@@ -832,7 +1013,7 @@ export class NotebookCanvas {
   }
 
   private down = (e: PointerEvent) => {
-    if (e.pointerType === "touch") {
+    if (e.pointerType === "touch" && !this.fingerGrabs(e)) {
       // Palm rejection: a touch landing while the pen works, or right after, is ignored
       // (it never enters `touches`, so its moves do nothing).
       if (this.current || performance.now() - this.lastPen < PALM_MS) return;
@@ -864,7 +1045,7 @@ export class NotebookCanvas {
     this.touches.clear();
     this.tap = null; // fingers that share the glass with the pen are a hand, not a tap
     this.stopGlide();
-    this.lastPen = performance.now();
+    if (e.pointerType !== "touch") this.lastPen = performance.now();
     const id = e.pointerId;
     const page = this.pageAt(toPage(this.view, ...this.pos(e))[1]);
 
@@ -876,16 +1057,18 @@ export class NotebookCanvas {
     if (this.readOnly) return; // looked at, not written on
     this.events.onInk();
 
-    if (this.tool.kind === "eraser") {
+    const grab = this.tool.kind === "lasso" || this.selection?.loose ? this.grabSelection(e, id) : null;
+    if (!grab && this.selection?.loose) this.select(null);
+    if (grab) {
+      this.current = grab;
+      this.hidden = new Set([...this.selection!.items.map((d) => d.stroke.id), ...this.selection!.photos.map((p) => p.id)]);
+      this.invalidate();
+    } else if (this.tool.kind === "eraser") {
       this.current = { mode: "erase", id, last: toPage(this.view, ...this.pos(e)), at: this.pos(e), removed: [] };
       this.eraseTo(e);
     } else if (this.tool.kind === "lasso") {
-      this.current = this.grabSelection(e, id) ?? { mode: "lasso", id, page, points: [this.local(e, page)] };
-      if (this.current.mode === "lasso") this.selection = null;
-      else {
-        this.hidden = new Set(this.selection!.items.map((d) => d.stroke.id));
-        this.invalidate();
-      }
+      this.current = { mode: "lasso", id, page, points: [this.local(e, page)] };
+      this.selection = null;
     } else {
       const p = this.local(e, page);
       this.current = { mode: "ink", id, page, points: [[p[0], p[1], e.pressure || 0.5]], shape: null, base: null, snapFrom: p, holdAnchor: this.pos(e), time: e.timeStamp || 0 };
@@ -899,11 +1082,21 @@ export class NotebookCanvas {
     this.drawOverlay();
   };
 
-  /** If the pen lands on the selection, start moving it (inside) or stretching it (a corner). */
+  /** One finger on a selected photo moves it, as the pen does. A hand resting while the pen works never does. */
+  private fingerGrabs(e: PointerEvent): boolean {
+    if (this.readOnly || this.current || this.touches.size || !this.selection?.photos.length || performance.now() - this.lastPen < PALM_MS) return false;
+    return !!this.grabSelection(e, e.pointerId);
+  }
+
+  /** If the pen lands on the selection, start moving it (inside), stretching it (a corner) or turning it (the knob). */
   private grabSelection(e: PointerEvent, id: number): Current | null {
     const sel = this.selection;
     if (!sel) return null;
-    const at = this.pos(e);
+    const at = this.pos(e), knob = this.knob();
+    if (knob && Math.hypot(knob[0] - at[0], knob[1] - at[1]) <= HANDLE_RADIUS + 4) {
+      const start = this.local(e, sel.page);
+      return { mode: "turn", id, start, now: start };
+    }
     // Corners come first in the list, so on a small selection they win over the edges.
     const handle = handlesOf(sel.box).find((h) => {
       const sc = this.toScreen(sel.page, h.at);
@@ -934,10 +1127,10 @@ export class NotebookCanvas {
   };
 
   private move = (e: PointerEvent) => {
-    if (e.pointerType === "touch") return this.moveTouch(e);
     const c = this.current;
+    if (e.pointerType === "touch" && c?.id !== e.pointerId) return this.moveTouch(e);
     if (!c || c.id !== e.pointerId) return;
-    this.lastPen = performance.now();
+    if (e.pointerType !== "touch") this.lastPen = performance.now();
 
     if (c.mode === "ink") {
       if (c.shape) {
@@ -1022,7 +1215,7 @@ export class NotebookCanvas {
   }
 
   private up = (e: PointerEvent) => {
-    if (e.pointerType === "touch") {
+    if (e.pointerType === "touch" && this.current?.id !== e.pointerId) {
       if (!this.touches.delete(e.pointerId)) return;
       if (this.touches.size === 0 && this.finishTap(e.type === "pointerup")) return;
       const flick = this.touches.size === 0 && e.type === "pointerup" && performance.now() - this.lastMove < 80;
@@ -1059,6 +1252,11 @@ export class NotebookCanvas {
         this.openMark(mark);
         return true;
       }
+      if (at && t - this.lastPen > PEN_AWAY_MS && this.tapPhoto(at)) {
+        if (this.gesture) this.applyView(this.gesture.view);
+        this.velocity = [0, 0];
+        return true;
+      }
     }
     if (!this.gestures) return false;
     const command = tapCommand({ fingers: tap.fingers, duration: t - tap.t0, spread: tap.lastDown - tap.t0, travel: tap.travel });
@@ -1075,12 +1273,13 @@ export class NotebookCanvas {
   private finish(c: Current, lift: PointerEvent | null) {
     this.conclude(c, lift);
     for (const change of this.waiting.splice(0)) this.receive(change);
+    this.refreshPhotos();
   }
 
   private conclude(c: Current, lift: PointerEvent | null) {
     clearTimeout(this.holdTimer);
     this.current = null;
-    this.lastPen = performance.now();
+    if (lift?.pointerType !== "touch") this.lastPen = performance.now();
 
     if (c.mode === "mark") {
       // A tap, not a drag that happened to start on the mark.
@@ -1138,10 +1337,20 @@ export class NotebookCanvas {
       this.tell({ goneStrokes: c.removed.map((s) => s.id) });
       this.events.onEraseEnd();
     } else if (c.mode === "lasso") {
-      const p = this.pages[c.page];
-      const items = c.points.length > 2 ? p.drawn.filter((d) => fractionInside(d.stroke.points, c.points) >= 0.5) : [];
-      this.selection = items.length ? { page: c.page, items, box: unionBox(items.map((d) => d.box)) } : null;
-      this.emit();
+      const p = this.pages[c.page], loop = c.points.length > 2, around = boxOf(c.points);
+      if (Math.max(around[2] - around[0], around[3] - around[1]) * this.view.s < TAP_LASSO) {
+        this.select(null);
+        this.tapPhoto(this.toScreen(c.page, c.points[0]));
+        return;
+      }
+      const items = loop && p ? p.drawn.filter((d) => fractionInside(d.stroke.points, c.points) >= 0.5) : [];
+      const photos = loop ? this.photosOn(c.page).filter((photo) => inLasso(photo, c.points)) : [];
+      this.reselect({ page: c.page }, items.map((d) => d.stroke), photos);
+    } else if (c.mode === "turn") {
+      this.hidden = new Set();
+      const photo = this.selection!.photos[0], angle = draggedAngle(photo, c.start, c.now);
+      if (angle === photo.picture.angle) this.invalidate();
+      else this.changePhoto((p) => withAngle(p, angle));
     } else if (c.mode === "move" || c.mode === "scale") {
       const sel = this.selection!;
       this.hidden = new Set();
@@ -1151,10 +1360,9 @@ export class NotebookCanvas {
         const f = this.transformOf(c);
         const before = sel.items.map((d) => d.stroke);
         const after = before.map((s) => ({ ...s, points: s.points.map(([x, y, pr]): Point => [...f(x, y), pr]) }));
-        this.commit({ before, after });
-        const ids = new Set(after.map((s) => s.id));
-        const items = this.pages[sel.page].drawn.filter((d) => ids.has(d.stroke.id));
-        this.selection = { page: sel.page, items, box: unionBox(items.map((d) => d.box)) };
+        const photos = sel.photos.map((p) => transformed(p, f));
+        this.commit({ before, after, photos: { before: sel.photos, after: photos } });
+        this.reselect(sel, after, photos);
       }
     }
     this.drawOverlay();

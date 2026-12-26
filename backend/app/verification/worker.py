@@ -39,7 +39,7 @@ def _worker_main(conn: Connection) -> None:  # pragma: no cover - runs in a subp
                 # Same parser, same risk of a runaway expression: same timeout.
                 from app.plotting import plot_in_process
 
-                conn.send(("ok", plot_in_process(message[1], message[2])))
+                conn.send(("ok", plot_in_process(*message[1:])))
                 continue
             subject_data, steps_data, step_id = message
             result = verify_one_in_process(subject_data, steps_data, step_id)
@@ -93,18 +93,21 @@ class TimeoutWorker:
     # --- use --------------------------------------------------------------
 
     def plot(
-        self, subject_data: dict[str, Any], steps_data: list[dict[str, Any]]
+        self,
+        subject_data: dict[str, Any],
+        steps_data: list[dict[str, Any]],
+        surfaces: bool = False,
     ) -> dict[str, Any]:
         """What `app.plotting.plot_of` says, or "not plottable" if it ran out of time."""
         if self._process is None or not self._process.is_alive() or self._conn is None:
             self._restart()
         assert self._conn is not None
         try:
-            self._conn.send((PLOT_JOB, subject_data, steps_data))
+            self._conn.send((PLOT_JOB, subject_data, steps_data, surfaces))
         except (BrokenPipeError, OSError):
             self._restart()
             assert self._conn is not None
-            self._conn.send((PLOT_JOB, subject_data, steps_data))
+            self._conn.send((PLOT_JOB, subject_data, steps_data, surfaces))
         if not self._conn.poll(self.timeout_seconds):
             self._restart()
             return {"plottable": False, "reason": "SymPy tardó demasiado en interpretarla"}

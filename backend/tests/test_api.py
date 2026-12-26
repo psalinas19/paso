@@ -1277,6 +1277,16 @@ def test_an_equation_that_cannot_be_drawn_says_why_and_still_reports_its_cost(cl
     assert body["tree"] is None and body["cost_usd"] == 0.05
 
 
+def test_a_surface_comes_only_to_a_notebook_that_says_it_can_draw_one(client, provider):
+    provider.page = page([("s1", "Eq(z, x**2 - y**2)", R.GIVEN, ())])
+
+    assert "más de una variable" in post_plot(client).json()["reason"]
+    body = post_plot(client, data={"subject": "general", "surfaces": "true"}).json()
+
+    assert body["plottable"] is True
+    assert (body["label"], body["variable"], body["variable2"]) == ("z", "x", "y")
+
+
 def test_plotting_respects_token_budget_and_bad_uploads(client, settings, provider):
     assert client.post("/api/plot", data={"subject": "general"}).status_code == 401
     assert post_plot(client, data={"subject": "nope"}).status_code == 404
@@ -1556,6 +1566,23 @@ def test_the_picture_of_a_page_is_kept_once_and_checked(client, settings):
     assert [p.name for p in (settings.data_dir / "assets").iterdir()] == [f"{NOTEBOOK}.png"]
     assert client.get("/api/assets/..%2Fpaso.db", headers=AUTH).status_code == 404
     assert client.get(url).status_code == 401 and client.post(url).status_code == 401
+
+
+def test_the_pictures_of_a_copy_are_those_of_its_pages_and_its_photos(tmp_path):
+    from app.api.notebooks import assets_of_copy
+
+    folder = tmp_path / "assets"
+    folder.mkdir()
+    ids = [f"{n}{NOTEBOOK[1:]}" for n in "123"]
+    for asset_id in ids:
+        (folder / f"{asset_id}.png").write_bytes(png())
+    copy = exported()
+    copy["pages"][0]["page"]["asset_id"] = ids[0]
+    copy["pages"][0]["cells"] = [{"picture": {"asset_id": ids[1]}}, {"code": "1 + 1"}]
+    path = tmp_path / "notebooks" / f"{NOTEBOOK}.paso.json"
+    path.parent.mkdir()
+    path.write_text(json.dumps(copy), encoding="utf-8")
+    assert sorted(p.stem for p in assets_of_copy(path)) == ids[:2]
 
 
 def test_a_page_with_a_lot_of_ink_can_be_reviewed(client, settings):

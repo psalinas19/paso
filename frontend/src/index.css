@@ -1588,6 +1588,15 @@ html:has(.library) body {
   text-align: right;
 }
 
+/* Five columns of numbers with sign and decimals have to fit. */
+.plot-card .surface-table {
+  font-size: 12px;
+}
+
+.plot-card .surface-table :is(th, td) {
+  padding: 3px;
+}
+
 .plot-card .muted {
   margin: 8px 0 0;
   font-size: 12px;
@@ -1745,8 +1754,22 @@ html:has(.library) body {
   background: #e9e6df;
 }
 
-/* Half of a landscape iPad: narrower buttons, so that all of them, ⋯ included, stay in sight. */
-@container (max-width: 730px) {
+/* An upright iPad, and half of one on its side: narrower buttons, so that all of them, ⋯ included, stay in sight. */
+@container (max-width: 1050px) {
+  .toolbar .tool {
+    width: 36px;
+  }
+
+  .toolbar .sep {
+    margin: 0 2px;
+  }
+
+  .toolbar {
+    gap: 1px;
+  }
+}
+
+@container (max-width: 780px) {
   .toolbar .tool {
     width: 32px;
   }
@@ -1755,7 +1778,11 @@ html:has(.library) body {
     margin: 0 1px;
   }
 
+  /* With something selected there are more buttons than fit in half a screen: a second row, instead of hiding ⋯. */
   .toolbar {
+    flex-wrap: wrap;
+    justify-content: center;
+    width: max-content;
     gap: 1px;
   }
 }
@@ -2084,3 +2111,103 @@ html:has(.library) body {
   min-height: 32px;
   cursor: pointer;
 }
+
+/* --- photos on the page ------------------------------------------------------ */
+
+.photo-bar {
+  position: absolute;
+  bottom: calc(48px + env(safe-area-inset-bottom));
+  left: 50%;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px;
+  box-sizing: border-box;
+  width: max-content;
+  max-width: calc(100% - 16px);
+  padding: 6px;
+  border-radius: 14px;
+  background: #fff;
+  box-shadow: 0 4px 18px rgb(0 0 0 / 0.2);
+  transform: translateX(-50%);
+}
+
+.photo-bar button {
+  min-height: 44px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: #1f2a44;
+  font: inherit;
+  font-size: 15px;
+  cursor: pointer;
+}
+
+.photo-bar button.danger {
+  color: #b42318;
+}
+
+.photo-bar button.primary {
+  background: #1f2a44;
+  color: #fff;
+}
+
+.sheet-dialog.crop {
+  width: max-content;
+  max-width: min(92vw, 760px);
+}
+
+.crop-frame {
+  position: relative;
+  width: fit-content;
+  margin: 12px auto;
+  /* What is left out is dimmed by the shadow of the frame, cut near the edge of the picture. */
+  overflow: clip;
+  overflow-clip-margin: 14px;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.crop-frame img {
+  display: block;
+  max-width: min(100%, 700px);
+  max-height: 58vh;
+  -webkit-touch-callout: none;
+}
+
+.crop-box {
+  position: absolute;
+  box-sizing: border-box;
+  border: 2px solid #fff;
+  outline: 1px solid #1d4ed8;
+  box-shadow: 0 0 0 2000px rgb(16 24 40 / 0.5);
+  cursor: move;
+  touch-action: none;
+}
+
+/* The drawing of a grip is small; its touch target is a finger wide. */
+.crop-grip {
+  position: absolute;
+  width: 40px;
+  height: 40px;
+  margin: -20px;
+  touch-action: none;
+}
+
+.crop-grip::after {
+  position: absolute;
+  inset: 13px;
+  border: 2px solid #1d4ed8;
+  border-radius: 4px;
+  background: #fff;
+  content: "";
+}
+
+.crop-grip:is(.nw, .n, .ne) { top: 0; }
+.crop-grip:is(.sw, .s, .se) { top: 100%; }
+.crop-grip:is(.e, .w) { top: 50%; }
+.crop-grip:is(.nw, .w, .sw) { left: 0; }
+.crop-grip:is(.ne, .e, .se) { left: 100%; }
+.crop-grip:is(.n, .s) { left: 50%; }

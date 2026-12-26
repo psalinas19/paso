@@ -480,6 +480,8 @@ export interface PlotResponse {
   /** LaTeX of what the curve gives (the "y"), and the name of its variable. */
   label: string;
   variable: string;
+  /** The second variable, when it is a surface. */
+  variable2?: string | null;
   tree: import("../plot/evaluate").PlotTree | null;
   cost_usd: number;
   usage: UsageSummary;
@@ -490,6 +492,7 @@ export function postPlot(config: BackendConfig, image: Blob, subject: string): P
   const body = new FormData();
   body.append("image", image, "selection.png");
   body.append("subject", subject);
+  body.append("surfaces", "true"); // this version draws them; the server asks because older ones do not
   return call<PlotResponse>(config, "/api/plot", { method: "POST", body });
 }
 

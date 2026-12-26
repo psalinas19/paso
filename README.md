@@ -76,7 +76,21 @@ Abre la misma dirección en la computadora (Chrome, Edge o Safari) y pon la mism
 
 ### Traer notas de otra app
 
-Expórtalas a **PDF** desde GoodNotes, Notability, OneNote o Samsung Notes e impórtalo dentro de la materia, o en un cuaderno con **⋯ → Agregar PDF o imágenes aquí…**. Llegan como hojas para escribir encima. La tinta vieja no se puede editar trazo por trazo: los archivos propios de esas apps son cerrados. Máximo 300 páginas por PDF.
+Expórtalas a **PDF** desde GoodNotes, Notability, OneNote o Samsung Notes e impórtalo dentro de la materia, o en un cuaderno con **⋯ → Agregar PDF o imágenes como hojas…**. Llegan como hojas para escribir encima. La tinta vieja no se puede editar trazo por trazo: los archivos propios de esas apps son cerrados. Máximo 300 páginas por PDF.
+
+### Fotos en la hoja
+
+Toca el botón de la **imagen** en la barra (o **⋯ → Agregar foto a esta hoja…**) y elige una o varias. La foto queda debajo de la tinta: puedes escribir encima.
+
+- **Seleccionarla:** tócala con un dedo, o con el lazo.
+- **Mover:** arrástrala, con el dedo o el lápiz. **Tamaño:** una esquina conserva la proporción; un lado la estira.
+- **Girar:** arrastra el círculo que sale junto a ella; se detiene sola en los ángulos rectos. *Girar 90°* está en la barra de abajo.
+- **Recortar:** arrastra las esquinas o los lados. No se pierde nada: *Foto completa* la recupera.
+- También *Al frente*, *Al fondo*, *Duplicar* y *Borrar*. Todo se puede deshacer. **Listo**, o tocar fuera, la suelta.
+- Con el lazo puedes mover juntas la foto y la tinta que tiene encima.
+- Sale en PDF, PNG, SVG y en el respaldo, y llega a tus otros equipos.
+
+Una foto que ya habías importado **como hoja** se convierte en una de estas con **⋯ → Soltar la imagen de esta hoja…**
 
 ### Celdas de Python
 
@@ -344,12 +358,13 @@ En **Mis errores**, cada materia con errores pendientes tiene un botón **Repasa
 
 ### Graficar una ecuación
 
-Rodea con el lazo una ecuación de la forma `y = f(x)` (o `f(t)`, o solo la expresión) y toca **Graficar**. La app la lee y abre una tarjeta con la gráfica.
+Rodea con el lazo una ecuación de la forma `y = f(x)` o `z = f(x, y)` (o solo la expresión) y toca **Graficar**. La app la lee y abre una tarjeta con la gráfica: una curva si depende de una variable, una **superficie 3D** si depende de dos.
 
 - Un dedo la desplaza, dos dedos (o **＋ / －**) hacen zoom, un toque lee el valor en ese punto. **Restablecer** vuelve a la vista inicial. Hay una tabla de valores.
+- Una superficie **se gira arrastrando un dedo**. Dos dedos (o **＋ / －**) cambian la región que se dibuja; **Desde arriba** la muestra como mapa. Donde la función no tiene valor, o se dispara, queda un hueco.
 - Arrastra la tarjeta por su encabezado para ponerla junto a tu ecuación. **Fijar** la deja abierta mientras escribes.
 - Leer la ecuación cuesta como una revisión y necesita conexión. La gráfica queda guardada en el iPad: **⋯ → Gráficas guardadas** la reabre, también sin conexión.
-- Si no se puede graficar (no está despejada, tiene más de una variable, es una integral sin resolver…), la app dice por qué y no dibuja nada.
+- Si no se puede graficar (no está despejada, tiene más de dos variables, es una integral sin resolver…), la app dice por qué y no dibuja nada.
 - La gráfica se calcula con la ecuación **como se leyó**, que aparece arriba de la tarjeta. Si no es la tuya, la lectura falló.
 
 ### Buscar
@@ -431,7 +446,7 @@ py -3.12 -m uv run python -m app.backup restore backups\paso-AAAAMMDD-HHMMSS.tar
 
 Todo lo del [SPEC](docs/SPEC.md) §10 está construido. Lo que falta no es código, es comprobarlo en el mundo real:
 
-1. ~~Terminar el servidor.~~ Hecho: responde en `write-pakal.fly.dev` y sus respaldos salen a R2 (2026-12-23).
+1. ~~Terminar el servidor.~~ Hecho en Fly.io (2026-11-16); terminada su prueba gratis, desde el 2026-12-26 corre en una PC propia con Windows, publicado con Tailscale ([opción D](docs/despliegue.md)). Falta volver a activar ahí la copia a R2.
 2. **Probar en el iPad.** Casi todo lo de las fases 2 a 5 solo se ha probado en un navegador de escritorio: gestos, marcas sobre la hoja, la tarjeta de la gráfica con los dedos, el repaso, archivar un semestre.
 3. **Probar con el modelo real.** La corrección de un paso, la pista, la explicación, la solución, el chat y los ejercicios de repaso se construyeron con un modelo simulado. La lectura de la hoja sí se ha usado con el modelo real.
 4. **Medir.** El banco de pruebas (`backend/eval/cases/`) está vacío: no se sabe qué tan bien lee el modelo ni se puede ajustar un prompt (SPEC §12.4). Hacen falta unas 10 revisiones tuyas convertidas con `app.case` (ver «Llenar el banco de pruebas con tus revisiones») y una corrida de `app.eval`.

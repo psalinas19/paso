@@ -1,6 +1,7 @@
 import Dexie, { type EntityTable } from "dexie";
 import type { BankError, ChatMessage, CheckResponse, Exercise, Explanation, Hint, PracticeProgress, Solution } from "./review/api";
 import type { PlotTree, PlotView } from "./plot/evaluate";
+import type { SurfaceView } from "./plot/surface";
 import type { Stroke } from "./strokes/format";
 
 export interface Semester {
@@ -49,7 +50,24 @@ export interface Asset {
   uploaded?: boolean;
 }
 
-/** Python on the page: its code, where it sits, and what it last answered. */
+/** The part of an `Asset` a photo shows, and how. */
+export interface Picture {
+  asset_id: string;
+  /** Height on the page, in page units. The width is the cell's `w`. */
+  h: number;
+  /** Left, top, width and height of the part shown, as shares of the whole picture. */
+  crop: [number, number, number, number];
+  /** Degrees clockwise, around its centre. */
+  angle: number;
+  /** Photos are drawn from the lowest to the highest, all of them under the ink. */
+  z: number;
+}
+
+/**
+ * Something placed on the page that is not ink: Python (its code, and what it
+ * last answered) or, when it has a `picture`, a photo. One table for both:
+ * whatever sync, merge, archive and export do for one they do for the other.
+ */
 export interface Cell {
   id: string;
   notebook_id: string;
@@ -60,9 +78,13 @@ export interface Cell {
   w: number;
   code: string;
   output?: { ok: boolean; text: string; /** Figures, as PNG data URLs. */ images: string[] } | null;
+  picture?: Picture;
   /** When it last changed: which of two versions is newer. */
   updated_at: number;
 }
+
+export type Photo = Cell & { picture: Picture };
+export const isPhoto = (cell: Cell): cell is Photo => !!cell.picture;
 
 /** What the server held when this device last agreed with it: what a merge starts from. */
 export interface SyncBase {
@@ -152,6 +174,9 @@ export interface SavedPlot {
   tree: PlotTree;
   /** Where it was last left: zoom and position. */
   view: PlotView;
+  /** A surface z = f(x, y): its second variable, and how it was last left. */
+  variable2?: string;
+  surface?: SurfaceView;
 }
 
 export const db = new Dexie("paso") as Dexie & {

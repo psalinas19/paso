@@ -1,6 +1,7 @@
 // A page as a list of things to draw, for every way out of the app but ink on
 // screen: PNG and SVG draw all of it, the PDF adds its own vectors for the ink.
-import { db, type Asset, type Cell } from "../db";
+import { db, isPhoto, type Asset, type Cell, type Photo } from "../db";
+import { centreOf, drawPhoto, inOrder, photoBox } from "../canvas/photos";
 import { BACKGROUND_COLOR, BACKGROUND_LINE_WIDTH, backgroundLines, PAGE_H, PAGE_W } from "../canvas/view";
 import { loadPicture } from "../canvas/pictures";
 import { outlinePoints, svgPath } from "../strokes/outline";
@@ -29,6 +30,7 @@ export function pngSize(dataUrl: string): [number, number] | null {
 
 /** A cell as text and pictures in page coordinates: its code on grey, what it answered below. */
 export function cellItems(cell: Cell): CellItem[] {
+  if (cell.picture) return []; // a photo: drawn before, under everything
   const room = Math.max(10, Math.floor((cell.w - 2 * PAD) / (CODE * ADVANCE)));
   const wrap = (text: string) => text.replaceAll("\t", "    ").split("\n").flatMap((line) => line.match(new RegExp(`.{1,${room}}`, "gu")) ?? [""]);
   const items: CellItem[] = [];
@@ -53,9 +55,35 @@ export function cellItems(cell: Cell): CellItem[] {
 
 export const assetOf = (id: string | undefined): Promise<Asset | undefined> => (id ? db.assets.get(id) : Promise.resolve(undefined));
 
+/** A photo as the page shows it, cropped and turned, as one plain picture: a PDF is given nothing else. */
+export async function flatPhoto(photo: Photo): Promise<{ data: Uint8Array; type: "PNG" | "JPEG"; x: number; y: number; w: number; h: number } | null> {
+  const [asset, bitmap] = [await assetOf(photo.picture.asset_id), await loadPicture(photo.picture.asset_id)];
+  if (!asset || !bitmap) return null;
+  const [x0, y0, x1, y1] = photoBox(photo), w = x1 - x0, h = y1 - y0;
+  // As many pixels as the photo has there, up to some 290 per inch.
+  const scale = Math.min(4, (photo.picture.crop[2] * bitmap.width) / photo.w);
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(1, Math.round(w * scale));
+  canvas.height = Math.max(1, Math.round(h * scale));
+  const ctx = canvas.getContext("2d")!;
+  ctx.setTransform(canvas.width / w, 0, 0, canvas.height / h, (-x0 * canvas.width) / w, (-y0 * canvas.height) / h);
+  drawPhoto(ctx, photo, bitmap);
+  // Tilted, its box has corners that are not photo: they must let the page through.
+  const type = asset.type === "image/png" || photo.picture.angle % 90 ? "PNG" : "JPEG";
+  const blob = await new Promise<Blob | null>((done) => canvas.toBlob(done, type === "PNG" ? "image/png" : "image/jpeg", 0.88));
+  canvas.width = canvas.height = 0;
+  return blob && { data: new Uint8Array(await blob.arrayBuffer()), type, x: x0, y: y0, w, h };
+}
+
+const photoSvg = (p: Photo, asset: Pick<Asset, "type" | "data">) => {
+  const [x, y, w, h] = p.picture.crop, [cx, cy] = centreOf(p);
+  // The whole picture is one unit wide and tall, and the frame shows its part of it.
+  return `<g transform="rotate(${p.picture.angle} ${cx} ${cy})"><svg x="${p.x}" y="${p.y}" width="${p.w}" height="${p.picture.h}" viewBox="${x} ${y} ${w} ${h}" preserveAspectRatio="none"><image width="1" height="1" preserveAspectRatio="none" href="${toDataUrl(asset)}"/></svg></g>`;
+};
+
 const xml = (text: string) => text.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`).replace(/[\0-\x08\x0b\x0c\x0e-\x1f]/g, "");
 
-export function pageSvg({ page, strokes, cells = [] }: ExportedPage, asset?: Pick<Asset, "type" | "data">): string {
+export function pageSvg({ page, strokes, cells = [] }: ExportedPage, asset?: Pick<Asset, "type" | "data">, photos: Map<string, Pick<Asset, "type" | "data">> = new Map()): string {
   const lines = backgroundLines(page.background).map(([x1, y1, x2, y2]) => `M${x1} ${y1}L${x2} ${y2}`).join("");
   const ink = strokes.map((s) => {
     const marker = s.tool === "highlighter";
@@ -70,8 +98,19 @@ export function pageSvg({ page, strokes, cells = [] }: ExportedPage, asset?: Pic
     `<rect width="${PAGE_W}" height="${PAGE_H}" fill="#fff"/>`,
     asset ? `<image width="${PAGE_W}" height="${PAGE_H}" href="${toDataUrl(asset)}"/>` : "",
     lines ? `<path d="${lines}" stroke="${BACKGROUND_COLOR}" stroke-width="${BACKGROUND_LINE_WIDTH}" fill="none"/>` : "",
+    ...inOrder(cells.filter(isPhoto)).map((p) => (photos.has(p.picture.asset_id) ? photoSvg(p, photos.get(p.picture.asset_id)!) : "")),
     ...drawn, ...ink, "</svg>",
   ].filter(Boolean).join("\n");
+}
+
+/** The same with every picture it needs, read from this device. */
+export async function pageSvgFile(page: ExportedPage): Promise<Blob> {
+  const photos = new Map<string, Asset>();
+  for (const { picture } of (page.cells ?? []).filter(isPhoto)) {
+    const asset = await assetOf(picture.asset_id);
+    if (asset) photos.set(asset.id, asset);
+  }
+  return new Blob([pageSvg(page, await assetOf(page.page.asset_id), photos)], { type: "image/svg+xml" });
 }
 
 const PNG_SCALE = 3; // 216 points per inch: sharp in a report
@@ -91,6 +130,10 @@ export async function pagePng({ page, strokes, cells = [] }: ExportedPage): Prom
   ctx.strokeStyle = BACKGROUND_COLOR;
   ctx.lineWidth = BACKGROUND_LINE_WIDTH;
   ctx.stroke();
+  for (const photo of inOrder(cells.filter(isPhoto))) {
+    const bitmap = await loadPicture(photo.picture.asset_id);
+    if (bitmap) drawPhoto(ctx, photo, bitmap);
+  }
   for (const item of cells.flatMap(cellItems)) {
     if (item.kind === "image") {
       ctx.drawImage(await createImageBitmap(await (await fetch(item.href)).blob()), item.x, item.y, item.w, item.h);

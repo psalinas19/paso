@@ -2,8 +2,9 @@
 // Both work offline: everything comes from IndexedDB and the PDF library is part
 // of the precached app.
 import Dexie from "dexie";
-import { db, loadPages, loadStrokes, type Asset, type Cell, type Notebook, type Page, type Subject } from "../db";
+import { db, isPhoto, loadPages, loadStrokes, type Asset, type Cell, type Notebook, type Page, type Picture, type Subject } from "../db";
 import { BACKGROUND_COLOR, BACKGROUND_LINE_WIDTH, backgroundLines, PAGE_H, PAGE_W } from "../canvas/view";
+import { inOrder } from "../canvas/photos";
 import { baseOf } from "../backup/merge";
 import { STROKE_FORMAT_VERSION, type Point, type Stroke } from "../strokes/format";
 import { outlinePoints, quadSegments } from "../strokes/outline";
@@ -13,7 +14,7 @@ export const EXPORT_FORMAT_VERSION = 1;
 export interface ExportedPage {
   page: Page;
   strokes: Stroke[];
-  /** Python cells on the page. Left out when there are none. */
+  /** Python cells and photos on the page. Left out when there are none. */
   cells?: Cell[];
 }
 
@@ -26,7 +27,7 @@ export interface NotebookExport {
   pages: ExportedPage[];
   /** Revision on the server this copy is. Only in what the server returns. */
   rev?: number;
-  /** Pictures of imported pages, as data URLs. Only in a file saved by hand: the server keeps them apart. */
+  /** Pictures of imported pages and photos, as data URLs. Only in a file saved by hand: the server keeps them apart. */
   assets?: Record<string, string>;
 }
 
@@ -52,12 +53,17 @@ export function collectNotebook(notebookId: string): Promise<NotebookExport> {
   });
 }
 
-/** The same with the pictures of its imported pages inside, so the file stands on its own. */
+/** Every picture some pages use, once each: what they are written on and the photos put on them. */
+export const picturesOf = (pages: ExportedPage[]): string[] => [
+  ...new Set(pages.flatMap(({ page, cells = [] }) => [page.asset_id, ...cells.map((c) => c.picture?.asset_id)]).filter((id) => id !== undefined)),
+];
+
+/** The same with the pictures of its imported pages and its photos inside, so the file stands on its own. */
 export async function backupFile(notebookId: string): Promise<NotebookExport> {
   const data = await collectNotebook(notebookId);
   const assets: Record<string, string> = {};
-  for (const { page } of data.pages) {
-    const asset = page.asset_id ? await db.assets.get(page.asset_id) : undefined;
+  for (const id of picturesOf(data.pages)) {
+    const asset = await db.assets.get(id);
     if (asset) assets[asset.id] = toDataUrl(asset);
   }
   return Object.keys(assets).length ? { ...data, assets } : data;
@@ -84,17 +90,26 @@ function extrasOf(raw: Page): Partial<Page> {
   };
 }
 
+function readPicture(raw: Partial<Picture> | undefined): Picture | null {
+  if (!raw || typeof raw.asset_id !== "string" || !raw.asset_id || !isNumber(raw.h) || raw.h <= 0) return null;
+  const crop = Array.isArray(raw.crop) && raw.crop.length === 4 && raw.crop.every(isNumber) && raw.crop[2] > 0 && raw.crop[3] > 0 ? raw.crop : null;
+  return { asset_id: raw.asset_id, h: raw.h, crop: crop ?? [0, 0, 1, 1], angle: isNumber(raw.angle) ? raw.angle : 0, z: isNumber(raw.z) ? raw.z : 0 };
+}
+
 /** The cells of a page of a file. One that cannot be read is left out: it is not ink. */
 export function readCells(raw: unknown, notebookId: string, pageId: string, keepId = false): Cell[] {
   if (!Array.isArray(raw)) return [];
   return raw.flatMap((c: Partial<Cell> | null) => {
     if (!c || typeof c.code !== "string" || ![c.x, c.y, c.w].every(isNumber)) return [];
+    const picture = c.picture === undefined ? undefined : readPicture(c.picture);
+    if (picture === null || c.w! <= 0) return [];
     const images = Array.isArray(c.output?.images) ? c.output.images.filter((i) => typeof i === "string" && i.startsWith("data:image/png;base64,")) : [];
     return [{
       id: keepId && typeof c.id === "string" && c.id ? c.id : crypto.randomUUID(),
       notebook_id: notebookId, page_id: pageId, x: c.x!, y: c.y!, w: c.w!, code: c.code,
       output: c.output && typeof c.output.text === "string" ? { ok: !!c.output.ok, text: c.output.text, images } : null,
       updated_at: isNumber(c.updated_at) ? c.updated_at : 0,
+      ...(picture ? { picture } : {}),
     }];
   });
 }
@@ -151,6 +166,16 @@ export async function importNotebook(data: unknown, subjectId: string): Promise<
   const strokes: Stroke[] = [];
   const cells: Cell[] = [];
   const assets: Asset[] = [];
+  const renamed = new Map<string, string | undefined>();
+  /** A picture of the file under an id of its own here; undefined if the file does not bring it. */
+  const adopt = (id: string) => {
+    if (!renamed.has(id)) {
+      const picture = fromDataUrl(file.assets?.[id]), fresh = crypto.randomUUID();
+      if (picture) assets.push({ id: fresh, ...picture });
+      renamed.set(id, picture ? fresh : undefined);
+    }
+    return renamed.get(id);
+  };
   file.pages.forEach((entry, index) => {
     const where = `Página ${index + 1}`;
     const background = entry?.page?.background;
@@ -160,13 +185,16 @@ export async function importNotebook(data: unknown, subjectId: string): Promise<
     // The order of the file is the order of the notebook, whatever positions it carried.
     const { asset_id, ...extras } = extrasOf(entry.page);
     const page: Page = { id: crypto.randomUUID(), notebook_id: notebookId, position: index, background, ...extras };
-    const picture = asset_id ? fromDataUrl(file.assets?.[asset_id]) : null;
-    if (picture) {
-      page.asset_id = crypto.randomUUID();
-      assets.push({ id: page.asset_id, ...picture });
-    }
+    const picture = asset_id && adopt(asset_id);
+    if (picture) page.asset_id = picture;
     pages.push(page);
-    cells.push(...readCells(entry.cells, notebookId, page.id));
+    for (const cell of readCells(entry.cells, notebookId, page.id)) {
+      if (!cell.picture) cells.push(cell);
+      else {
+        const own = adopt(cell.picture.asset_id);
+        if (own) cells.push({ ...cell, picture: { ...cell.picture, asset_id: own } }); // a photo with no picture is nothing
+      }
+    }
     for (const raw of entry.strokes) strokes.push(readStroke(raw, page.id, where));
   });
   if (!pages.length) pages.push({ id: crypto.randomUUID(), notebook_id: notebookId, position: 0, background: "grid" });
@@ -270,8 +298,15 @@ export async function importNotebookFile(file: Blob, subjectId: string): Promise
 export async function toPdf(pages: ExportedPage[], compress = true): Promise<Blob> {
   const { jsPDF, GState } = await import("jspdf"); // loaded on first export only
   const doc = new jsPDF({ unit: "pt", format: [PAGE_W, PAGE_H], compress });
-  const { assetOf, cellItems } = await import("./scene");
+  const { assetOf, cellItems, flatPhoto } = await import("./scene");
   const pictures = await Promise.all(pages.map((p) => assetOf(p.page.asset_id)));
+  const photos: Awaited<ReturnType<typeof flatPhoto>>[][] = [];
+  // One at a time: each is a canvas, and Safari has room for few.
+  for (const { cells = [] } of pages) {
+    const flat = [];
+    for (const photo of inOrder(cells.filter(isPhoto))) flat.push(await flatPhoto(photo));
+    photos.push(flat);
+  }
   pages.forEach(({ page, strokes, cells = [] }, index) => {
     if (index) doc.addPage([PAGE_W, PAGE_H]);
     const picture = pictures[index];
@@ -279,6 +314,9 @@ export async function toPdf(pages: ExportedPage[], compress = true): Promise<Blo
     doc.setDrawColor(BACKGROUND_COLOR);
     doc.setLineWidth(BACKGROUND_LINE_WIDTH);
     for (const [x1, y1, x2, y2] of backgroundLines(page.background)) doc.line(x1, y1, x2, y2);
+    for (const photo of photos[index]) {
+      if (photo) doc.addImage(photo.data, photo.type, photo.x, photo.y, photo.w, photo.h, undefined, "FAST");
+    }
     for (const item of cells.flatMap(cellItems)) {
       if (item.kind === "rect") doc.setFillColor(item.fill).rect(item.x, item.y, item.w, item.h, "F");
       else if (item.kind === "image") doc.addImage(item.href, "PNG", item.x, item.y, item.w, item.h, undefined, "FAST");

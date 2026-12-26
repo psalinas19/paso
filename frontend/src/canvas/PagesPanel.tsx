@@ -1,7 +1,8 @@
 import { useLiveQuery } from "dexie-react-hooks";
 import { useEffect, useRef } from "react";
-import { loadPages, loadStrokes, type Page } from "../db";
+import { db, isPhoto, loadPages, loadStrokes, type Page } from "../db";
 import { outlinePoints, svgPath } from "../strokes/outline";
+import { drawPhoto, inOrder } from "./photos";
 import { loadPicture } from "./pictures";
 import { BACKGROUND_COLOR, backgroundLines, PAGE_H, PAGE_W } from "./view";
 
@@ -15,6 +16,8 @@ export function Thumbnail({ page, width = THUMB_W }: { page: Page; width?: numbe
     let cancelled = false;
     const draw = async () => {
       const [strokes, picture] = await Promise.all([loadStrokes(page.id), page.asset_id ? loadPicture(page.asset_id) : null]);
+      const photos = inOrder((await db.cells.where("page_id").equals(page.id).toArray()).filter(isPhoto));
+      const bitmaps = await Promise.all(photos.map((p) => loadPicture(p.picture.asset_id)));
       if (cancelled) return;
       const dpr = window.devicePixelRatio || 1;
       const scale = (width / PAGE_W) * dpr;
@@ -34,6 +37,7 @@ export function Thumbnail({ page, width = THUMB_W }: { page: Page; width?: numbe
       ctx.stroke();
       ctx.imageSmoothingQuality = "high"; // a page shrunk ten times over
       if (picture) ctx.drawImage(picture, 0, 0, PAGE_W, PAGE_H);
+      bitmaps.forEach((bitmap, i) => bitmap && drawPhoto(ctx, photos[i], bitmap));
       for (const stroke of strokes) {
         const highlighter = stroke.tool === "highlighter";
         ctx.globalAlpha = highlighter ? 0.35 : 1;

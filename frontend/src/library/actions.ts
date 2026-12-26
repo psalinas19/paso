@@ -3,7 +3,7 @@
 import Dexie from "dexie";
 import { announce } from "../backup/live";
 import { forget, markPending } from "../backup/sync";
-import { db, loadPages, type Notebook, type Page } from "../db";
+import { db, loadPages, type Cell, type Notebook, type Page } from "../db";
 import { slugify } from "./names";
 
 export const TEMPLATES = [
@@ -62,7 +62,10 @@ export function setTemplate(subjectId: string, template: string) {
 /** Everything that belongs to a notebook and means nothing without it. */
 const NOTEBOOK_TABLES = [db.notebooks, db.pages, db.strokes, db.reviews, db.queue, db.plots, db.practice, db.cells, db.assets, db.bases];
 
+const dropPictures = async (cells: Cell[]) => db.assets.bulkDelete(cells.flatMap((c) => c.picture?.asset_id ?? []));
+
 async function removeNotebook(id: string) {
+  await dropPictures(await db.cells.where("notebook_id").equals(id).toArray());
   for (const page of await loadPages(id)) {
     await strokesOf(page.id).delete();
     if (page.asset_id) await db.assets.delete(page.asset_id);
@@ -140,10 +143,25 @@ export async function deletePage(id: string) {
       await db.pages.add({ id: crypto.randomUUID(), notebook_id: page.notebook_id, position: page.position, background: page.background });
     }
     await strokesOf(id).delete();
+    await dropPictures(await db.cells.where("page_id").equals(id).toArray());
     await db.cells.where("page_id").equals(id).delete();
     if (page.asset_id) await db.assets.delete(page.asset_id);
     await db.pages.delete(id);
     return page.notebook_id;
   });
   if (from) await announcePages(from, [id]);
+}
+
+/**
+ * Pictures no page and no photo uses any more: those of photos that were
+ * deleted. Not done when a photo goes, because undoing brings it back; only when
+ * the app starts, when there is nothing to undo.
+ */
+export function sweepPictures(): Promise<void> {
+  return db.transaction("rw", db.pages, db.cells, db.assets, async () => {
+    const used = new Set<unknown>();
+    await db.pages.each((p) => void used.add(p.asset_id));
+    await db.cells.each((c) => void used.add(c.picture?.asset_id));
+    await db.assets.bulkDelete((await db.assets.toCollection().primaryKeys()).filter((id) => !used.has(id)));
+  });
 }

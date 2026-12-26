@@ -45,6 +45,30 @@ from app.schemas import Step, StepRelation, Usage
 MAX_OUTPUT_TOKENS = 8000
 
 
+def _reason(exc: anthropic.APIStatusError) -> str:
+    """Why Anthropic refused, for the student. What they can fix is said as the
+    thing to do; anything else keeps Anthropic's own words, to be reported."""
+    body = exc.body if isinstance(exc.body, dict) else {}
+    error = body.get("error")
+    said = str(error.get("message") or "") if isinstance(error, dict) else ""
+    said = said or exc.message
+    if exc.status_code == 401:
+        return (
+            "Anthropic rechazó la clave. Revisa ANTHROPIC_API_KEY en el .env del "
+            "servidor y vuelve a arrancarlo."
+        )
+    if "credit balance" in said.lower():
+        return (
+            "Tu cuenta de Anthropic no tiene saldo. Agrégalo en "
+            "console.anthropic.com, sección Billing, y vuelve a intentarlo."
+        )
+    if exc.status_code == 429:
+        return "Anthropic pide esperar: demasiadas peticiones seguidas. Intenta en un minuto."
+    if exc.status_code == 529:
+        return "Anthropic está saturado en este momento. Intenta en unos minutos."
+    return f"Anthropic respondió {exc.status_code}: {said}"
+
+
 class AnthropicProvider(LLMProvider):
     name = "anthropic"
 
@@ -229,7 +253,7 @@ class AnthropicProvider(LLMProvider):
                 yield from stream.text_stream
                 final = stream.get_final_message()
         except anthropic.APIStatusError as exc:
-            raise ProviderError(f"El API respondió {exc.status_code}: {exc.message}") from exc
+            raise ProviderError(_reason(exc)) from exc
         except anthropic.APIConnectionError as exc:
             raise ProviderError(f"No se pudo conectar con el API: {exc}") from exc
 
@@ -290,7 +314,7 @@ class AnthropicProvider(LLMProvider):
                 **({"output_config": {"effort": self._effort}} if self._effort else {}),
             )
         except anthropic.APIStatusError as exc:
-            raise ProviderError(f"El API respondió {exc.status_code}: {exc.message}") from exc
+            raise ProviderError(_reason(exc)) from exc
         except anthropic.APIConnectionError as exc:
             raise ProviderError(f"No se pudo conectar con el API: {exc}") from exc
         except ValueError as exc:  # pydantic's and json's: the output did not fit the schema

@@ -21,6 +21,8 @@ interface Props {
   canUndo: boolean;
   canRedo: boolean;
   hasSelection: boolean;
+  /** The selection is one photo: it has a bar of its own. */
+  photo: unknown;
   /** An archived notebook: no writing tools, only the library and the menu. */
   readOnly?: boolean;
   onTool(kind: ToolKind): void;
@@ -34,6 +36,8 @@ interface Props {
   /** Draw the graph of the selected equation. */
   onPlot(): void;
   onBackground(): void;
+  /** Put photos on the page. */
+  onPhoto(): void;
   onLibrary(): void;
   /** Entries of the "more" menu: page and export commands. */
   menu: { label: string; danger?: boolean; run(): void }[];
@@ -109,7 +113,7 @@ export function Toolbar(p: Props) {
               Graficar
             </button>
           )}
-          {p.hasSelection && (
+          {p.hasSelection && !p.photo && (
             <Button label="Duplicar la selección" onClick={p.onDuplicateSelection}>
               <Icon>
                 <rect x="8" y="8" width="12" height="12" rx="2" />
@@ -117,7 +121,7 @@ export function Toolbar(p: Props) {
               </Icon>
             </Button>
           )}
-          {p.hasSelection && (
+          {p.hasSelection && !p.photo && (
             <Button label="Borrar la selección" onClick={p.onDeleteSelection}>
               <Icon>
                 <path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13M10 11v6M14 11v6" />
@@ -138,6 +142,13 @@ export function Toolbar(p: Props) {
             </Icon>
           </Button>
           <span className="sep" />
+          <Button label="Agregar foto" onClick={p.onPhoto}>
+            <Icon>
+              <rect x="3" y="5" width="18" height="14" rx="2" />
+              <circle cx="8.5" cy="10" r="1.6" />
+              <path d="M4 17l5-4 3 2.5 4-4.5 5 5" />
+            </Icon>
+          </Button>
           <Button label="Cambiar fondo: cuadrícula, rayado o blanco" onClick={p.onBackground}>
             <Icon>
               <rect x="4" y="4" width="16" height="16" rx="2" />

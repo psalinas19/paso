@@ -19,7 +19,7 @@ export interface Copy {
 const pageMark = (p: Page) => [p.position, p.background, p.asset_id ?? ""].join("|");
 /** Moving or stretching a stroke changes its points and nothing else: where it starts and what they add up to tell. */
 const strokeMark = (s: Stroke) => [s.page_id, s.color, s.size, s.points.length, s.points[0], s.points.reduce((sum, [x, y]) => sum + x + 3.1 * y, 0)].join("|");
-const cellMark = (c: Cell) => String(c.updated_at);
+const cellMark = (c: Cell) => `${c.updated_at}${c.picture ? "p" : ""}`;
 
 const marks = <T extends { id: string }>(items: T[], mark: (item: T) => string) => Object.fromEntries(items.map((i) => [i.id, mark(i)]));
 const strokesOf = (copy: Copy) => copy.pages.flatMap((p) => p.strokes);
@@ -62,6 +62,8 @@ export function merge(base: SyncBase | undefined, here: Copy, there: Copy): Copy
   const from = base ?? { title: undefined, pages: {}, strokes: {}, cells: {} };
   const strokes = pick(from.strokes, strokesOf(here), strokesOf(there), strokeMark, (mine) => mine);
   const cells = pick(from.cells, cellsOf(here), cellsOf(there), cellMark, (mine, theirs) => (mine.updated_at >= theirs.updated_at ? mine : theirs));
+  // A device with an older version of the app does not know photos, and gives them back without their picture.
+  for (const c of [...cellsOf(there), ...cellsOf(here)]) if (c.picture && cells.has(c.id) && !cells.get(c.id)!.picture) cells.set(c.id, c);
   const pages = pick(from.pages, here.pages.map((p) => p.page), there.pages.map((p) => p.page), pageMark, (mine) => mine);
   // A page deleted on one device while the other wrote on it: the ink wins, and brings its page back.
   const known = new Map([...there.pages, ...here.pages].map((p) => [p.page.id, p.page]));

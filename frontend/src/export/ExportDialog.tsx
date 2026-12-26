@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { backupFile, collectNotebook, safeName, shareFiles, toPdf, type ExportedPage, type NotebookExport } from "./notebook";
-import { assetOf, pagePng, pageSvg } from "./scene";
+import { pagePng, pageSvgFile } from "./scene";
 
 const worthy = (p: ExportedPage) => p.strokes.length > 0 || !!p.cells?.length || !!p.page.asset_id;
 
@@ -65,7 +65,7 @@ export function ExportDialog({ notebookId, onClose, onError }: {
       return files;
     });
   const png = each("png", pagePng);
-  const svg = each("svg", async (p) => new Blob([pageSvg(p, await assetOf(p.page.asset_id))], { type: "image/svg+xml" }));
+  const svg = each("svg", pageSvgFile);
   const json = () =>
     run(async (d) => [[new Blob([JSON.stringify(await backupFile(notebookId))], { type: "application/json" }), `${safeName(d.notebook.title)}.paso.json`]]);
 

@@ -4,7 +4,7 @@
 // server has answered that it holds all of it.
 import Dexie from "dexie";
 import { db, type Notebook } from "../db";
-import { collectNotebook, restoreNotebook } from "../export/notebook";
+import { collectNotebook, picturesOf, restoreNotebook } from "../export/notebook";
 import { slugify } from "../library/names";
 import { toReview } from "../review/queue";
 import { boxOf, unionBox } from "../strokes/geometry";
@@ -33,9 +33,9 @@ async function evict(notebookIds: string[], also?: () => Promise<unknown>): Prom
       }
       for (const { page } of pages) {
         await db.strokes.where("[page_id+created_at]").between([page.id, Dexie.minKey], [page.id, Dexie.maxKey]).delete();
-        if (page.asset_id && (await db.assets.get(page.asset_id))?.uploaded) await db.assets.delete(page.asset_id);
         await db.pages.delete(page.id);
       }
+      for (const picture of picturesOf(pages)) if ((await db.assets.get(picture))?.uploaded) await db.assets.delete(picture);
       await db.cells.where("notebook_id").equals(id).delete();
       await db.bases.delete(id);
       await db.notebooks.update(id, { evicted: true });

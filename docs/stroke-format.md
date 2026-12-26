@@ -75,6 +75,7 @@ El respaldo de un cuaderno es un solo archivo JSON. Tipo en código: `NotebookEx
 | `page` | `asset_id` | Imagen sobre la que se escribe (una página importada). Ocupa toda la hoja. |
 | `page` | `text` | Texto de esa página del PDF, hasta 4000 caracteres. |
 | cada elemento de `pages` | `cells` | Celdas de Python: `id`, `x`, `y`, `w` (unidades de página), `code`, `output` (`ok`, `text`, `images`) y `updated_at`. |
+| cada elemento de `cells` | `picture` | Está solo en las fotos (2026-12-26): `asset_id`, `h` (alto), `crop` (izquierda, arriba, ancho y alto de lo que se ve, como fracciones de la imagen), `angle` (grados, en sentido horario, alrededor de su centro) y `z` (orden; todas bajo la tinta). `x`, `y`, `w` son los de la foto sin girar y `code` va vacío. |
 | archivo | `assets` | Solo en el respaldo que se exporta a mano: `{ "<asset_id>": "data:image/jpeg;base64,…" }`. La copia del servidor guarda las imágenes aparte. |
 | archivo | `rev` | Revisión que le puso el servidor (ADR 0016). |
 

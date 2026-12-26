@@ -7,6 +7,7 @@ import { downloadNotebook, recoverNotebook } from "./backup/archive";
 import { startSync } from "./backup/engine";
 import { db, ensureFirstPage } from "./db";
 import { ErrorsView } from "./errors/ErrorsView";
+import { sweepPictures } from "./library/actions";
 import { Library } from "./library/Library";
 import { MapView } from "./map/MapView";
 import { SearchView } from "./search/SearchView";
@@ -51,6 +52,7 @@ export function App() {
     // Open straight onto what was open: writing should be one tap away.
     ensureFirstPage()
       .then(async (first) => {
+        await sweepPictures().catch(() => {}); // tidying: it must not keep the app from opening
         const here = new Set((await db.notebooks.toArray()).filter((n) => !n.evicted).map((n) => n.id));
         let saved = workspace.only(workspace.restore(), here);
         const last = localStorage.getItem(LAST_NOTEBOOK) ?? first?.notebook_id;

@@ -104,3 +104,46 @@ def test_the_first_drawable_line_of_the_selection_is_the_one_drawn():
 def test_a_very_long_expression_is_refused_rather_than_shipped():
     long = " + ".join(f"sin({n}*x)" for n in range(1, 200))
     assert "demasiado larga" in plot(f"Eq(y, {long})")["reason"]
+
+
+def height(tree, x: float, y: float) -> float:
+    """The tree with its second variable replaced by a number, then the one-variable evaluator."""
+
+    def fix(node):
+        if node.get("v") == 2:
+            return {"n": y}
+        return {**node, "args": [fix(a) for a in node["args"]]} if "args" in node else node
+
+    return value(fix(tree), x)
+
+
+@pytest.mark.parametrize(
+    ("text", "label", "variables", "expected"),
+    [
+        ("Eq(z, x**2 - 3*y)", "z", ("x", "y"), 4 - 9),
+        ("sin(x)*cos(y)", "z", ("x", "y"), math.sin(2) * math.cos(3)),
+        ("Eq(z, x*exp(-t))", "z", ("t", "x"), 3 * math.exp(-2)),
+        ("Eq(y, x - t)", "y", ("t", "x"), 1.0),
+    ],
+)
+def test_a_function_of_two_variables_is_a_surface(text, label, variables, expected):
+    found = plot_of(GENERAL, [mkstep("s1", text, K.EQUATION, R.GIVEN)], surfaces=True)
+
+    assert found["plottable"] is True, found
+    assert (found["label"], (found["variable"], found["variable2"])) == (label, variables)
+    assert height(found["tree"], 2.0, 3.0) == pytest.approx(expected)
+
+
+def test_a_constant_is_not_an_axis_and_an_old_notebook_gets_no_surface():
+    for text in ("Eq(y, k*x)", "Eq(y, C1*exp(-x))", "Eq(z, x**2 + y**2 + t)"):
+        step = mkstep("s1", text, K.EQUATION, R.GIVEN)
+        assert "más de una variable" in plot_of(GENERAL, [step], surfaces=True)["reason"]
+    # It would read the second variable as the first and draw z = f(x, x).
+    assert "más de una variable" in plot("Eq(z, x**2 + y**2)")["reason"]
+    sphere = mkstep("s1", "Eq(x**2 + y**2 + z**2, 1)", K.EQUATION, R.GIVEN)
+    assert "no está despejada" in plot_of(GENERAL, [sphere], surfaces=True)["reason"]
+
+
+def test_a_curve_says_nothing_of_a_second_variable():
+    step = mkstep("s1", "Eq(y, x**2)", K.EQUATION, R.GIVEN)
+    assert plot_of(GENERAL, [step], surfaces=True) == plot("Eq(y, x**2)")

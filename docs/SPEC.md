@@ -209,7 +209,7 @@ Compara cada paso con el anterior según su `kind`:
 
 ### 6.10 Graficar
 - Selecciono con el lazo una ecuación escrita a mano y toco **Graficar**: la app la reconoce (6.2) y muestra la gráfica en una tarjeta junto a la ecuación, que se puede fijar o cerrar.
-- **Primero 2D** (`y = f(x)`), con zoom y desplazamiento. Las superficies 3D (`z = f(x, y)`) se agregan después, solo si el 2D resulta útil en clase.
+- **Primero 2D** (`y = f(x)`), con zoom y desplazamiento. Después, superficies 3D (`z = f(x, y)`) que se giran con el dedo (pedidas el 2026-12-26, ADR 0014).
 - La gráfica se calcula a partir del campo `sympy` del paso; si no se pudo parsear, la app lo dice en vez de graficar algo inventado.
 - Requiere conexión para reconocer la ecuación; una gráfica ya generada se conserva con la página y se ve offline.
 - Respaldo manual: cuaderno a JSON (formato de trazos documentado) + PDF, descargable desde el iPad para guardarlo en Nextcloud.

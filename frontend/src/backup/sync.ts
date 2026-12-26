@@ -5,7 +5,7 @@
 // the one this device last agreed on.
 import Dexie from "dexie";
 import { db, loadPages, type Notebook } from "../db";
-import { collectNotebook, readCopy, type NotebookExport } from "../export/notebook";
+import { collectNotebook, picturesOf, readCopy, type NotebookExport } from "../export/notebook";
 import { ApiError, getAsset, getNotebook, putAsset, putNotebook, type BackendConfig, type NotebookCard } from "../review/api";
 import { announce } from "./live";
 import { baseOf, difference, matches, merge, type Copy } from "./merge";
@@ -80,7 +80,7 @@ async function upload(config: BackendConfig, notebookId: string): Promise<Notebo
     // Its pages are on the server, not here: uploading now would replace them with nothing.
     if (exported.notebook.evicted) throw new Error("Ese cuaderno está archivado: su copia buena es la del servidor.");
     // The pictures first: the server never holds a page whose picture it lacks.
-    for (const { page } of exported.pages) await uploadAsset(config, page.asset_id);
+    for (const id of picturesOf(exported.pages)) await uploadAsset(config, id);
     const strokes = exported.pages.reduce((sum, page) => sum + page.strokes.length, 0);
     let card: NotebookCard;
     try {
@@ -107,17 +107,17 @@ async function upload(config: BackendConfig, notebookId: string): Promise<Notebo
 
 const copyOf = (data: NotebookExport): Copy => ({ title: data.notebook.title, pages: data.pages });
 
-async function uploadAsset(config: BackendConfig, id: string | undefined) {
-  const asset = id ? await db.assets.get(id) : undefined;
+async function uploadAsset(config: BackendConfig, id: string) {
+  const asset = await db.assets.get(id);
   if (!asset || asset.uploaded) return;
   await putAsset(config, asset.id, asset.data, asset.type);
   await db.assets.update(asset.id, { uploaded: true });
 }
 
-/** Bring the pictures of a notebook's pages that are not here yet. One that fails is asked for again next time. */
+/** Bring the pictures of a notebook, of its pages and its photos, that are not here yet. One that fails is asked for again next time. */
 export async function fetchAssets(config: BackendConfig, notebookId: string) {
-  for (const { asset_id } of await loadPages(notebookId)) {
-    if (!asset_id || (await db.assets.get(asset_id))) continue;
+  for (const asset_id of picturesOf((await collectNotebook(notebookId)).pages)) {
+    if (await db.assets.get(asset_id)) continue;
     try {
       await db.assets.put({ id: asset_id, ...(await getAsset(config, asset_id)), uploaded: true });
       announce(notebookId, { assets: [asset_id] });

@@ -135,6 +135,8 @@ class PlotResponse(BaseModel):
     #: LaTeX of what the curve gives (the "y"), and the name of its variable.
     label: str = ""
     variable: str = ""
+    #: The second variable, when it is a surface z = f(x, y).
+    variable2: str | None = None
     #: Nested {"n"|"v"|"op"|"f"} nodes; see app/plotting.py.
     tree: dict | None = None
     cost_usd: float
@@ -511,8 +513,11 @@ def create_app(settings: Settings | None = None, provider: LLMProvider | None = 
         image: UploadFile,
         subject: Annotated[str, Form()],
         effort: Annotated[str | None, Form()] = None,
+        surfaces: Annotated[bool, Form()] = False,
     ) -> PlotResponse:
-        """Read the selected equation and say how to draw it. Reading costs like a review."""
+        """Read the selected equation and say how to draw it. Reading costs like a review.
+        `surfaces`: the notebook can draw z = f(x, y). One that does not say so
+        would take the second variable for the first and draw something else."""
         try:
             subject_config = load_subject_cached(subject)
         except SubjectNotFoundError as exc:
@@ -538,6 +543,7 @@ def create_app(settings: Settings | None = None, provider: LLMProvider | None = 
             found = worker.plot(
                 subject_config.model_dump(mode="json"),
                 [step.model_dump(mode="json") for step in recognition.steps],
+                surfaces,
             )
         cost = charge(db, "plot", recognition.usage)
         db.commit()
