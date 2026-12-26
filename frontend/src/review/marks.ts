@@ -5,7 +5,7 @@
 // error in plain sight. A step is placed only when its place is unambiguous;
 // otherwise the review gets a single badge and no marks at all.
 import type { Review } from "../db";
-import type { Box } from "../strokes/geometry";
+import { unionBox, type Box } from "../strokes/geometry";
 import type { Step, StepStatus } from "./api";
 import { selectionFrame } from "./frame";
 
@@ -13,6 +13,40 @@ export interface Inked {
   id: string;
   /** Bounding box in page units. */
   box: Box;
+}
+
+/** What moves together when lines are told apart: one stroke, or a whole fraction. */
+interface Piece { box: Box; strokes: Inked[] }
+
+/**
+ * Fractions, each as one piece: a bar with something written close above it and
+ * close below it. By the height of the ink alone, a fraction with room around
+ * its bar reads as three lines, and no mark of the review could be placed.
+ * An equals sign has no writing in between, and a minus has none that close.
+ */
+function pieces(strokes: Inked[]): Piece[] {
+  const flat = ({ box: [x0, y0, x1, y1] }: Inked) => x1 - x0 > 3 * (y1 - y0);
+  const signs = strokes.filter((s) => !flat(s));
+  const heights = signs.map((s) => s.box[3] - s.box[1]).sort((a, b) => a - b);
+  const tall = heights[Math.floor(heights.length * 0.75)] ?? 0; // a capital, not an x
+  const owner = new Map<Inked, Piece>(strokes.map((s) => [s, { box: s.box, strokes: [s] }]));
+  const join = (a: Piece, b: Piece) => {
+    if (a === b) return;
+    a.strokes.push(...b.strokes);
+    a.box = unionBox([a.box, b.box]);
+    for (const s of b.strokes) owner.set(s, a);
+  };
+  for (const bar of strokes.filter(flat)) {
+    const [x0, y0, x1, y1] = bar.box, middle = (y0 + y1) / 2;
+    const over = signs.filter(({ box: b }) => (b[0] + b[2]) / 2 > x0 && (b[0] + b[2]) / 2 < x1);
+    // What crosses the bar is not above or below it: the upright of a plus.
+    if (over.some(({ box: b }) => b[1] < y0 - 0.2 * tall && b[3] > y1 + 0.2 * tall && b[3] - b[1] < 1.5 * tall)) continue;
+    const top = over.filter(({ box: b }) => (b[1] + b[3]) / 2 < middle && y0 - b[3] < 0.6 * tall);
+    const bottom = over.filter(({ box: b }) => (b[1] + b[3]) / 2 > middle && b[1] - y1 < 0.7 * tall);
+    if (!top.length || !bottom.length) continue;
+    for (const s of [...top, ...bottom]) join(owner.get(bar)!, owner.get(s)!);
+  }
+  return [...new Set(owner.values())];
 }
 
 /**
@@ -25,8 +59,8 @@ export interface Inked {
 export function groupRows(strokes: Inked[]): Inked[][] {
   interface Row { top: number; bottom: number; items: Inked[] }
   const rows: Row[] = [];
-  for (const stroke of [...strokes].sort((a, b) => a.box[1] - b.box[1])) {
-    const [, top, , bottom] = stroke.box;
+  for (const piece of pieces(strokes).sort((a, b) => a.box[1] - b.box[1])) {
+    const [, top, , bottom] = piece.box;
     const height = Math.max(bottom - top, 1), middle = (top + bottom) / 2;
     let home: Row | undefined, best = 0;
     for (const row of rows) {
@@ -35,10 +69,10 @@ export function groupRows(strokes: Inked[]): Inked[][] {
       if ((inside || overlap >= 0.5 * height) && overlap >= best) [home, best] = [row, overlap];
     }
     if (home) {
-      home.items.push(stroke);
+      home.items.push(...piece.strokes);
       home.top = Math.min(home.top, top);
       home.bottom = Math.max(home.bottom, bottom);
-    } else rows.push({ top, bottom, items: [stroke] });
+    } else rows.push({ top, bottom, items: [...piece.strokes] });
   }
 
   rows.sort((a, b) => a.top - b.top);
@@ -48,8 +82,11 @@ export function groupRows(strokes: Inked[]): Inked[][] {
     const a = rows[i], b = rows[i + 1];
     const gap = b.top - a.bottom;
     const shorter = Math.max(1, Math.min(a.bottom - a.top, b.bottom - b.top));
+    // Raised a little over what it follows: the exponents of the line below, not a line of their own.
+    const left = (r: Row) => Math.min(...r.items.map((s) => s.box[0]));
+    const exponents = -gap > 0.1 * shorter && a.bottom - a.top < 0.8 * (b.bottom - b.top) && left(a) > left(b) + typical;
     // Nearly touching, or one mostly inside the other.
-    if ((gap >= 0 && gap < 0.3 * typical) || -gap > 0.5 * shorter) {
+    if ((gap >= 0 && gap < 0.3 * typical) || -gap > 0.5 * shorter || exponents) {
       rows.splice(i, 2, { top: Math.min(a.top, b.top), bottom: Math.max(a.bottom, b.bottom), items: [...a.items, ...b.items] });
       i = Math.max(0, i - 1);
     } else i++;

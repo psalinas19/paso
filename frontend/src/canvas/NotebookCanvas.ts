@@ -442,7 +442,7 @@ export class NotebookCanvas {
   }
 
   /** A panel covers this much of the surface. The page makes room, and what the panel talks about stays in sight. */
-  setCovered(right: number, bottom: number, about?: { pageId: string; box: Box }) {
+  setCovered(right: number, bottom: number, about?: { pageId: string; box: Box; /** What matters most of it. */ strokeIds?: string[] }) {
     if (!about && right === this.covered.right && bottom === this.covered.bottom) return;
     this.covered = { right, bottom };
     if (!this.pages.length) return;
@@ -458,8 +458,14 @@ export class NotebookCanvas {
     const page = about ? this.pages.findIndex((p) => p.page.id === about.pageId) : -1;
     if (about && page >= 0) {
       const w = this.host.clientWidth - right, h = this.host.clientHeight - bottom, top = TOP, margin = 28;
+      // All of it if it fits; if not, the line with the mistake, with what is around it.
+      const main = this.pages[page].drawn.filter((d) => about.strokeIds?.includes(d.stroke.id)).map((d) => d.box);
+      const whole = about.box, room = (h - top - margin) / now.s;
+      const spot: Box = whole[3] - whole[1] <= room || !main.length ? whole : unionBox(main);
+      const spare = spot === whole ? 0 : Math.max(0, (room - (spot[3] - spot[1])) / 3);
+      const box: Box = [whole[0], Math.max(whole[1], spot[1] - 2 * spare), whole[2], Math.min(whole[3], spot[3] + spare)];
       const x = (at: number) => at * now.s + now.tx, y = (at: number) => (at + page * PITCH) * now.s + now.ty;
-      const [x0, y0, x1, y1] = [x(about.box[0] - 2.5 * MARK_RADIUS), y(about.box[1]), x(about.box[2]), y(about.box[3])];
+      const [x0, y0, x1, y1] = [x(box[0] - 2.5 * MARK_RADIUS), y(box[1]), x(box[2]), y(box[3])];
       // The start of each line matters more than its end, and the first line more than the last.
       const dx = x1 > w - margin ? Math.max(w - margin - x1, margin - x0) : x0 < margin ? margin - x0 : 0;
       const dy = y1 > h - margin ? Math.max(h - margin - y1, top - y0) : y0 < top ? top - y0 : 0;

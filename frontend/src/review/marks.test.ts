@@ -26,6 +26,21 @@ test("a fraction is one line, and a descender does not join two lines", () => {
   expect(ids(groupRows(lines))).toEqual([["x", "y"], ["next"]]);
 });
 
+test("a fraction with room around its bar is still one line, and signs do not join two", () => {
+  // y = A/(s+1), with 6 units between the bar and what is above and below it; then another line.
+  const page = [
+    ink("y", 100, 118, 110, 134), ink("=1", 116, 122, 126, 123), ink("=2", 116, 127, 126, 128),
+    ink("A", 140, 100, 150, 116), ink("bar", 134, 122, 162, 123), ink("s", 136, 129, 144, 138), ink("1", 154, 128, 157, 144),
+    ink("B", 100, 160, 110, 176), ink("-", 116, 168, 126, 169), ink("2", 132, 160, 142, 176),
+  ];
+  expect(groupRows(page).map((row) => row.length)).toEqual([7, 3]);
+});
+
+test("an exponent belongs to the line it is raised over", () => {
+  const page = [ink("y", 100, 106, 110, 124), ink("e", 130, 108, 140, 118), ink("x", 142, 94, 150, 104), ink("C", 170, 102, 180, 118)];
+  expect(groupRows(page)).toHaveLength(1);
+});
+
 test("steps are placed only when there is exactly one line for each", () => {
   const three = [ink("a", 100, 100, 160, 112), ink("b", 100, 130, 160, 142), ink("c", 100, 160, 160, 172)];
   expect(placeSteps(["s1", "s2", "s3"], three)).toEqual({ s1: ["a"], s2: ["b"], s3: ["c"] });

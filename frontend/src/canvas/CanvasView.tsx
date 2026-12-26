@@ -236,8 +236,9 @@ export function CanvasView({ notebookId, startPageId, openReviewId, split, tips,
     if (!covering) setCover({ right: 0, bottom: 0 });
   }, [covering]);
   // What the panel talks about stays in sight beside it.
-  const about = panel?.kind === "result" ? { pageId: panel.review.page_id, box: panel.review.box } : panel?.kind === "loading" ? asked : null;
-  const spot = about && `${about.pageId}/${about.box}`;
+  const wrong = panel?.kind === "result" && panel.review.verification.steps.find((s) => s.status === "error");
+  const about = panel?.kind === "result" ? { pageId: panel.review.page_id, box: panel.review.box, strokeIds: wrong ? panel.review.step_strokes?.[wrong.step_id] : undefined } : panel?.kind === "loading" ? asked : null;
+  const spot = about && `${about.pageId}/${about.box}/${"strokeIds" in about ? about.strokeIds?.[0] : ""}`;
   useEffect(() => {
     const pane = hostRef.current?.parentElement;
     pane?.style.setProperty("--cover-right", `${cover.right}px`);
