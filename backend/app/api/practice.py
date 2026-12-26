@@ -22,12 +22,12 @@ from pydantic import BaseModel, ConfigDict
 from pydantic import Field as PydanticField
 from sqlmodel import Session, select
 
-from app.api.common import UsageSummary
+from app.api.common import Paying, UsageSummary
 from app.api.errors import _subject
 from app.db import Check, ErrorEntry, Exercise, PracticeSession, current_steps
 from app.llm.base import LLMProvider, ProviderError
 from app.ownership import taken
-from app.schemas import Step, Usage, VerificationResult
+from app.schemas import Step, VerificationResult
 from app.subjects.loader import SubjectConfig
 from app.tutor.common import VerifyFn
 from app.tutor.practice import (
@@ -112,8 +112,7 @@ class Core:
     """What create_app() lends this module: its model, its ledger and its verifier."""
 
     model: Callable[[str | None], LLMProvider]
-    refuse_over_budget: Callable[[Session], None]
-    charge: Callable[[Session, str, Usage | None], float]
+    paying: Paying
     summary: Callable[[Session], UsageSummary]
     verifier_for: Callable[[SubjectConfig, list[float]], VerifyFn]
     one_at_a_time: Callable[[str], AbstractContextManager[None]]
@@ -299,50 +298,50 @@ def add_practice_routes(app: FastAPI, Db, auth: list, core: Core) -> None:
                 f"No hay errores pendientes guardados en «{name}». El repaso parte de tu "
                 "banco de errores: guarda alguno desde una revisión y vuelve.",
             )
-        core.refuse_over_budget(db)
-        llm = core.model(body.effort)
-        try:
-            verifier = core.verifier_for(subject, [])
-            if from_notes:
-                exercises, usage, prompt = build_exam(
-                    subject, material_of(db, body), body.count, llm, verifier
-                )
-            else:
-                exercises, usage, prompt = build_practice(
-                    subject, weaknesses, body.count, llm, verifier
-                )
-        except NoExercisesError as exc:
-            raise HTTPException(502, str(exc)) from exc
-        except ProviderError as exc:
-            raise HTTPException(502, str(exc)) from exc
+        with core.paying(db, "practice", round_id) as charged:
+            llm = core.model(body.effort)
+            try:
+                verifier = core.verifier_for(subject, [])
+                if from_notes:
+                    exercises, usage, prompt = build_exam(
+                        subject, material_of(db, body), body.count, llm, verifier
+                    )
+                else:
+                    exercises, usage, prompt = build_practice(
+                        subject, weaknesses, body.count, llm, verifier
+                    )
+            except NoExercisesError as exc:
+                raise HTTPException(502, str(exc)) from exc
+            except ProviderError as exc:
+                raise HTTPException(502, str(exc)) from exc
 
-        session = PracticeSession(
-            id=round_id,
-            subject=subject.slug,
-            subject_name=name,
-            exam=body.exam,
-            model=llm.model,
-            prompt_version=prompt.version,
-        )
-        db.add(session)
-        rows = [
-            Exercise(
-                id=uuid.uuid4().hex,
-                session_id=session.id,
-                position=position,
+            session = PracticeSession(
+                id=round_id,
+                subject=subject.slug,
                 subject_name=name,
-                statement=exercise.statement,
-                error_type=exercise.error_type,
-                topic=exercise.topic,
-                answer_latex=exercise.answer_latex,
-                answer_checked=exercise.answer_checked,
+                exam=body.exam,
+                model=llm.model,
+                prompt_version=prompt.version,
             )
-            for position, exercise in enumerate(exercises)
-        ]
-        db.add_all(rows)
-        cost = core.charge(db, "practice", usage)
-        db.commit()
-        return reply(db, session, cost)
+            db.add(session)
+            rows = [
+                Exercise(
+                    id=uuid.uuid4().hex,
+                    session_id=session.id,
+                    position=position,
+                    subject_name=name,
+                    statement=exercise.statement,
+                    error_type=exercise.error_type,
+                    topic=exercise.topic,
+                    answer_latex=exercise.answer_latex,
+                    answer_checked=exercise.answer_checked,
+                )
+                for position, exercise in enumerate(exercises)
+            ]
+            db.add_all(rows)
+            cost = charged(usage)
+            db.commit()
+            return reply(db, session, cost)
 
     def reply(db: Session, session: PracticeSession, cost: float) -> PracticeOut:
         rows = db.exec(

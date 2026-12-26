@@ -9,6 +9,9 @@ tried: ten minutes, five attempts, and few codes per day.
     python -m app.accounts code ana@example.com      # when the email does not arrive
     python -m app.accounts signout ana@example.com   # on every device
     python -m app.accounts block | unblock ana@example.com
+    python -m app.accounts give ana@example.com 50 --note "Gracias por probar"
+    python -m app.accounts plan ana@example.com 300  # credits every month; "normal" goes back
+    python -m app.accounts usage                     # what each action and each person costs
 """
 
 from __future__ import annotations
@@ -24,8 +27,10 @@ from pathlib import Path
 from sqlalchemy import Engine, delete, update
 from sqlmodel import Session, func, select
 
-from app.config import get_settings
-from app.db import AuthSession, LoginCode, User, make_engine
+from app import credits
+from app.config import Settings, get_settings
+from app.db import AuthSession, LoginCode, UsageLog, User, make_engine, month_spend
+from app.ownership import OwnedSession
 
 CODE_MINUTES = 10
 CODE_ATTEMPTS = 5
@@ -204,6 +209,14 @@ def main(argv: list[str] | None = None) -> int:
         ("unblock", "se lo devuelve"),
     ):
         commands.add_parser(name, help=what).add_argument("email")
+    giving = commands.add_parser("give", help="le da créditos que no vencen")
+    giving.add_argument("email")
+    giving.add_argument("amount", type=int, help="negativo para corregir un error")
+    giving.add_argument("--note", default="", help="lo que verá en sus movimientos")
+    planning = commands.add_parser("plan", help="cuántos créditos recibe cada mes")
+    planning.add_argument("email")
+    planning.add_argument("amount", help="un número, o «normal» para lo que recibe todo el mundo")
+    commands.add_parser("usage", help="lo que cuesta de verdad cada acción y cada persona")
     args = parser.parse_args(argv)
     settings = get_settings()
     url = settings.resolved_database_url
@@ -215,7 +228,7 @@ def main(argv: list[str] | None = None) -> int:
     engine = make_engine(url)
     try:
         with Session(engine) as db:
-            return _run(db, args)
+            return _run(db, args, settings)
     except AccountError as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
@@ -223,7 +236,46 @@ def main(argv: list[str] | None = None) -> int:
         engine.dispose()
 
 
-def _run(db: Session, args: argparse.Namespace) -> int:
+def _amount(text: str) -> int:
+    if not text.isdecimal() or int(text) > credits.MAX_GIFT:
+        raise AccountError(f"Escribe un número entre 0 y {credits.MAX_GIFT}, o «normal».")
+    return int(text)
+
+
+def _usage(db: Session, settings: Settings) -> None:
+    """In dollars, over everything recorded: what the prices have to cover."""
+    price = credits.prices(settings)
+    rows = db.exec(
+        select(
+            UsageLog.endpoint,
+            func.count(),
+            func.avg(UsageLog.cost_usd),
+            func.max(UsageLog.cost_usd),
+        )
+        .group_by(UsageLog.endpoint)
+        .order_by(UsageLog.endpoint)
+    ).all()
+    print("Acción      llamadas   promedio USD   máximo USD   precio")
+    for action, count, average, most in rows:
+        cost = f"{average:>14.4f}{most:>13.4f}"
+        print(f"{action:<10}{count:>10}{cost}{price.get(action, '-'):>9}")
+    if not rows:
+        print("(todavía no se ha usado la IA)")
+    if any(action == "solve" for action, *_ in rows):
+        print("«solve» puede hacer más de una llamada por solución.")
+    users = db.exec(select(User).order_by(User.created_at)).all()
+    if users:
+        print("\nEste mes, por persona:")
+    for user in users:
+        with OwnedSession(db.get_bind(), user.id) as own:
+            left, spent = credits.balance(own, settings), month_spend(own)
+        print(f"{user.email}  ·  le quedan {left.total}  ·  costó {spent:.2f} USD")
+
+
+def _run(db: Session, args: argparse.Namespace, settings: Settings) -> int:
+    if args.command == "usage":
+        _usage(db, settings)
+        return 0
     if args.command == "invite":
         for email in [clean_email(e) for e in args.email]:
             print(f"{email}: " + ("ya puede entrar." if invite(db, email) else "ya tenía cuenta."))
@@ -247,6 +299,17 @@ def _run(db: Session, args: argparse.Namespace) -> int:
         if code is None:
             raise AccountError("Esa cuenta está bloqueada.")
         print(f"Código: {code}  (vence en {CODE_MINUTES} minutos)")
+    elif args.command in ("give", "plan"):
+        with OwnedSession(db.get_bind(), user.id) as own:
+            if args.command == "give":
+                if not 0 < abs(args.amount) <= credits.MAX_GIFT:
+                    raise AccountError(f"Da entre 1 y {credits.MAX_GIFT} créditos.")
+                credits.give(own, args.amount, args.note.strip()[:200])
+            else:
+                normal = args.amount == "normal"
+                credits.set_allowance(own, settings, None if normal else _amount(args.amount))
+                print(f"Recibe {credits.allowance_of(own, settings)} créditos al mes.")
+            print(f"Le quedan {credits.balance(own, settings).total}.")
     elif args.command == "signout":
         print(f"Cerré {sign_out(db, user.id)} sesión(es).")
     else:

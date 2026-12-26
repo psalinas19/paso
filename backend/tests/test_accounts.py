@@ -176,6 +176,7 @@ def calls(error_id, exercise_id, device_id):
         ("GET", "/api/search"): ({}, {"params": {"q": SECRET[:-3]}}, 200),
         ("GET", "/api/notebooks"): ({}, {}, 200),
         ("GET", "/api/account"): ({}, {}, 200),
+        ("GET", "/api/credits"): ({}, {}, 200),
         ("POST", "/api/plot"): ({}, form, 200),
         # Someone else's request id: not the review, and not paid for either.
         ("POST", "/api/check"): ({}, form | {"data": data | {"request_id": REQUEST}}, 404),

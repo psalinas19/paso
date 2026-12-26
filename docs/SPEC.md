@@ -226,7 +226,7 @@ Compara cada paso con el anterior según su `kind`:
 
 ## 7. API (contrato inicial)
 
-Todas las rutas requieren el header `Authorization: Bearer <APP_TOKEN>` (usuario único, token en `.env`). En un servidor con cuentas, el token es el de la sesión de cada dispositivo ([ADR 0021](decisions/0021-cuentas.md)).
+Todas las rutas requieren el header `Authorization: Bearer <APP_TOKEN>` (usuario único, token en `.env`). En un servidor con cuentas, el token es el de la sesión de cada dispositivo ([ADR 0021](decisions/0021-cuentas.md)), y cada llamada a la IA gasta créditos ([ADR 0022](decisions/0022-creditos.md)).
 
 | Método | Ruta | Propósito |
 |---|---|---|

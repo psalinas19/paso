@@ -33,7 +33,8 @@ from sqlmodel import Session, func, select
 from app.accounts import session_for
 from app.api.accounts import add_account_routes
 from app.api.assets import add_asset_routes
-from app.api.common import UsageSummary
+from app.api.common import Charge, UsageSummary
+from app.api.credits import add_credit_routes
 from app.api.errors import ErrorOut, add_error_routes, entries_of, follow_correction
 from app.api.keepalive import KeepAlive
 from app.api.notebooks import add_notebook_routes, pages_of_copy
@@ -53,6 +54,7 @@ from app.backup import read_status as backup_status
 from app.backup import run_once as backup_once
 from app.cli_common import MissingApiKeyError, build_provider
 from app.config import Settings, get_settings
+from app.credits import NotEnough, Purse, balance
 from app.db import (
     AuthSession,
     ChatMessage,
@@ -216,6 +218,8 @@ def create_app(
     migrate(settings.resolved_database_url)
     engine = make_engine(settings.resolved_database_url)
     index_if_empty(engine)  # reviews made before the search index existed
+    # A personal server has no credits: whoever pays the bill is the one writing.
+    purse = Purse(engine, settings) if settings.accounts_enabled else None
 
     # One verification process for the life of the server. Starting it and importing
     # SymPy costs seconds on Windows; paying that on every review would eat a third
@@ -305,6 +309,7 @@ def create_app(
             checks_this_month=db.exec(
                 select(func.count()).select_from(Check).where(Check.created_at >= month_start())
             ).one(),
+            credits=balance(db, settings).total if purse else None,
         )
 
     @app.get("/api/ping")
@@ -378,6 +383,40 @@ def create_app(
             )
         )
         return usage.cost_usd
+
+    def hold(db: Session, action: str, ref: str) -> str | None:
+        """Take the credits of a call before making it."""
+        try:
+            return purse.hold(owner_of(db), action, ref) if purse else None
+        except NotEnough as exc:
+            raise HTTPException(402, str(exc)) from exc
+
+    @contextmanager
+    def paying(db: Session, action: str, ref: str = "") -> Iterator[Charge]:
+        """Everything between deciding to ask the model and keeping its answer.
+
+        Refuses before spending, and gives the credits back if anything in here
+        goes wrong. The function it lends writes down what the call really cost;
+        an answer that needed no model (`usage` null) is not charged."""
+        refuse_over_budget(db)
+        key = hold(db, action, ref)
+
+        def settle_up(*usages: Usage | None) -> float:
+            cost = sum(charge(db, action, usage) for usage in usages)
+            if key:
+                asked = any(usage is not None and not usage.cache_hit for usage in usages)
+                (purse.spend if asked else purse.let_go)(db, key)
+            return cost
+
+        try:
+            yield settle_up
+        except BaseException as exc:
+            # Let go of the database first: giving back is a transaction of its own.
+            db.rollback()
+            if key:
+                refused = isinstance(exc, HTTPException) and exc.status_code < 500
+                purse.give_back(owner_of(db), key, failed=not refused)
+            raise
 
     def refuse_if_exam(db: Session, row: Check) -> None:
         # Exam mode (SPEC 6.6): no help on an exercise before an attempt is handed in.
@@ -497,50 +536,51 @@ def create_app(
         if exercise_id and db.get(Exercise, exercise_id) is None:
             raise HTTPException(404, "Ese ejercicio de repaso no existe en el backend.")
 
-        refuse_over_budget(db)
+        with paying(db, "check", check_id) as charged:
+            data = image.file.read(MAX_UPLOAD_BYTES + 1)
+            if len(data) > MAX_UPLOAD_BYTES:
+                raise HTTPException(
+                    413, "La imagen es demasiado grande. Selecciona una región menor."
+                )
 
-        data = image.file.read(MAX_UPLOAD_BYTES + 1)
-        if len(data) > MAX_UPLOAD_BYTES:
-            raise HTTPException(413, "La imagen es demasiado grande. Selecciona una región menor.")
+            llm = model(effort)
 
-        llm = model(effort)
+            # 32 hex digits, checked above: nothing else from the request reaches the path.
+            path = folder_for(images_dir, owner_of(db)) / f"{check_id}.png"
+            path.write_bytes(data)
 
-        # 32 hex digits, checked above: nothing else from the request reaches the path.
-        path = folder_for(images_dir, owner_of(db)) / f"{check_id}.png"
-        path.write_bytes(data)
+            try:
+                recognition = recognize(path, subject_config, llm, settings)
+            except (UnidentifiedImageError, OSError) as exc:
+                path.unlink(missing_ok=True)
+                raise HTTPException(400, "El archivo enviado no es una imagen válida.") from exc
+            except ProviderError as exc:
+                path.unlink(missing_ok=True)
+                raise HTTPException(502, str(exc)) from exc
 
-        try:
-            recognition = recognize(path, subject_config, llm, settings)
-        except (UnidentifiedImageError, OSError) as exc:
-            path.unlink(missing_ok=True)
-            raise HTTPException(400, "El archivo enviado no es una imagen válida.") from exc
-        except ProviderError as exc:
-            path.unlink(missing_ok=True)
-            raise HTTPException(502, str(exc)) from exc
+            started = time.perf_counter()
+            with worker_lock:
+                verification = verify_recognition(subject_config, recognition, worker=worker)
+            verifying = time.perf_counter() - started
 
-        started = time.perf_counter()
-        with worker_lock:
-            verification = verify_recognition(subject_config, recognition, worker=worker)
-        verifying = time.perf_counter() - started
-
-        cost = charge(db, "check", recognition.usage)
-        row = Check(
-            id=check_id,
-            subject=subject_config.slug,
-            image_path=str(path),
-            strokes_json=strokes,
-            steps_json=recognition.model_dump_json(),
-            verification_json=verification.model_dump_json(),
-            model=recognition.model,
-            prompt_version=recognition.prompt_version,
-            exercise_id=exercise_id or None,
-        )
-        db.add(row)
-        progress = settle(db, row, recognition.steps, verification)
-        reindex(db, row)
-        db.commit()
-        reading = recognition.usage.latency_ms if recognition.usage and cost else 0
-        return respond(db, row, cost, reading, verifying, progress)
+            cost = charged(recognition.usage)
+            row = Check(
+                id=check_id,
+                subject=subject_config.slug,
+                image_path=str(path),
+                strokes_json=strokes,
+                steps_json=recognition.model_dump_json(),
+                verification_json=verification.model_dump_json(),
+                model=recognition.model,
+                prompt_version=recognition.prompt_version,
+                exercise_id=exercise_id or None,
+            )
+            db.add(row)
+            progress = settle(db, row, recognition.steps, verification)
+            reindex(db, row)
+            db.commit()
+            reading = recognition.usage.latency_ms if recognition.usage and cost else 0
+            return respond(db, row, cost, reading, verifying, progress)
 
     @app.post("/api/plot", dependencies=auth)
     def plot(
@@ -557,32 +597,34 @@ def create_app(
             subject_config = load_subject_cached(subject)
         except SubjectNotFoundError as exc:
             raise HTTPException(404, str(exc)) from exc
-        refuse_over_budget(db)
-        data = image.file.read(MAX_UPLOAD_BYTES + 1)
-        if len(data) > MAX_UPLOAD_BYTES:
-            raise HTTPException(413, "La imagen es demasiado grande. Selecciona una región menor.")
-        llm = model(effort)
-        # Read and thrown away: the graph is kept by the notebook, with the page.
-        path = folder_for(images_dir, owner_of(db)) / f"plot-{uuid.uuid4().hex}.png"
-        path.write_bytes(data)
-        try:
-            recognition = recognize(path, subject_config, llm, settings)
-        except (UnidentifiedImageError, OSError) as exc:
-            raise HTTPException(400, "El archivo enviado no es una imagen válida.") from exc
-        except ProviderError as exc:
-            raise HTTPException(502, str(exc)) from exc
-        finally:
-            path.unlink(missing_ok=True)
+        with paying(db, "plot") as charged:
+            data = image.file.read(MAX_UPLOAD_BYTES + 1)
+            if len(data) > MAX_UPLOAD_BYTES:
+                raise HTTPException(
+                    413, "La imagen es demasiado grande. Selecciona una región menor."
+                )
+            llm = model(effort)
+            # Read and thrown away: the graph is kept by the notebook, with the page.
+            path = folder_for(images_dir, owner_of(db)) / f"plot-{uuid.uuid4().hex}.png"
+            path.write_bytes(data)
+            try:
+                recognition = recognize(path, subject_config, llm, settings)
+            except (UnidentifiedImageError, OSError) as exc:
+                raise HTTPException(400, "El archivo enviado no es una imagen válida.") from exc
+            except ProviderError as exc:
+                raise HTTPException(502, str(exc)) from exc
+            finally:
+                path.unlink(missing_ok=True)
 
-        with worker_lock:
-            found = worker.plot(
-                subject_config.model_dump(mode="json"),
-                [step.model_dump(mode="json") for step in recognition.steps],
-                surfaces,
-            )
-        cost = charge(db, "plot", recognition.usage)
-        db.commit()
-        return PlotResponse(**found, cost_usd=round(cost, 4), usage=summary(db))
+            with worker_lock:
+                found = worker.plot(
+                    subject_config.model_dump(mode="json"),
+                    [step.model_dump(mode="json") for step in recognition.steps],
+                    surfaces,
+                )
+            cost = charged(recognition.usage)
+            db.commit()
+            return PlotResponse(**found, cost_usd=round(cost, 4), usage=summary(db))
 
     @app.get("/api/notebooks/{notebook_id}/checks", dependencies=auth)
     def notebook_checks(db: Db, notebook_id: str) -> NotebookChecks:
@@ -654,32 +696,34 @@ def create_app(
                 db.commit()  # same text as before: the search index needs nothing
             return respond(db, row, 0.0)
 
-        refuse_over_budget(db)
-        try:
-            updated, usage, _ = correct_step(subject_config, steps, step_id, latex, model(effort))
-        except UnknownStepError as exc:
-            raise HTTPException(404, str(exc)) from exc
-        except ProviderError as exc:
-            raise HTTPException(502, str(exc)) from exc
+        with paying(db, "correct", check_id) as charged:
+            try:
+                updated, usage, _ = correct_step(
+                    subject_config, steps, step_id, latex, model(effort)
+                )
+            except UnknownStepError as exc:
+                raise HTTPException(404, str(exc)) from exc
+            except ProviderError as exc:
+                raise HTTPException(502, str(exc)) from exc
 
-        started = time.perf_counter()
-        with worker_lock:
-            verification = verify(subject_config, updated, worker=worker)
-        verifying = time.perf_counter() - started
+            started = time.perf_counter()
+            with worker_lock:
+                verification = verify(subject_config, updated, worker=worker)
+            verifying = time.perf_counter() - started
 
-        cost = charge(db, "correct", usage)
-        row.corrected_steps_json = dump_steps(updated)
-        row.verification_json = verification.model_dump_json()
-        # Written for the old reading; none of it applies any more.
-        row.hint_json = row.explanation_json = row.solution_json = None
-        db.add(row)
-        # A saved "mistake" that was only a misreading leaves the error bank.
-        follow_correction(db, row.id, updated, verification)
-        # If this review decided a practice exercise, the corrected reading decides it again.
-        progress = settle(db, row, updated, verification)
-        reindex(db, row)
-        db.commit()
-        return respond(db, row, cost, usage.latency_ms, verifying, progress)
+            cost = charged(usage)
+            row.corrected_steps_json = dump_steps(updated)
+            row.verification_json = verification.model_dump_json()
+            # Written for the old reading; none of it applies any more.
+            row.hint_json = row.explanation_json = row.solution_json = None
+            db.add(row)
+            # A saved "mistake" that was only a misreading leaves the error bank.
+            follow_correction(db, row.id, updated, verification)
+            # If this review decided a practice exercise, the corrected reading decides it again.
+            progress = settle(db, row, updated, verification)
+            reindex(db, row)
+            db.commit()
+            return respond(db, row, cost, usage.latency_ms, verifying, progress)
 
     @app.post("/api/checks/{check_id}/hint", dependencies=paid)
     def hint(db: Db, check_id: str, effort: Annotated[str | None, Form()] = None) -> CheckResponse:
@@ -689,22 +733,22 @@ def create_app(
             return respond(db, row, 0.0)  # already paid for; a correction clears it
 
         refuse_if_exam(db, row)
-        refuse_over_budget(db)
-        steps, _ = current_steps(row)
-        verification = VerificationResult.model_validate_json(row.verification_json)
-        try:
-            result, usage = build_hint(
-                subject_config, steps, verification, model(effort), picture_of(row)
-            )
-        except ProviderError as exc:
-            raise HTTPException(502, str(exc)) from exc
+        with paying(db, "hint", check_id) as charged:
+            steps, _ = current_steps(row)
+            verification = VerificationResult.model_validate_json(row.verification_json)
+            try:
+                result, usage = build_hint(
+                    subject_config, steps, verification, model(effort), picture_of(row)
+                )
+            except ProviderError as exc:
+                raise HTTPException(502, str(exc)) from exc
 
-        cost = charge(db, "hint", usage)
-        row.hint_json = result.model_dump_json()
-        db.add(row)
-        reindex(db, row)
-        db.commit()
-        return respond(db, row, cost, usage.latency_ms if usage else 0)
+            cost = charged(usage)
+            row.hint_json = result.model_dump_json()
+            db.add(row)
+            reindex(db, row)
+            db.commit()
+            return respond(db, row, cost, usage.latency_ms if usage else 0)
 
     def picture_at(path: Path | str, me: str) -> PreparedImage | None:
         # Paths are stored whole. After moving from the laptop to the server (or
@@ -743,29 +787,29 @@ def create_app(
             return respond(db, row, 0.0)  # already paid for; a correction clears it
 
         refuse_if_exam(db, row)
-        refuse_over_budget(db)
-        steps, _ = current_steps(row)
-        verification = VerificationResult.model_validate_json(row.verification_json)
-        spent: list[float] = []
-        try:
-            result, usage = build_explanation(
-                subject_config,
-                steps,
-                verification,
-                model(effort),
-                verifier_for(subject_config, spent),
-                picture_of(row),
-            )
-        except ProviderError as exc:
-            raise HTTPException(502, str(exc)) from exc
+        with paying(db, "explain", check_id) as charged:
+            steps, _ = current_steps(row)
+            verification = VerificationResult.model_validate_json(row.verification_json)
+            spent: list[float] = []
+            try:
+                result, usage = build_explanation(
+                    subject_config,
+                    steps,
+                    verification,
+                    model(effort),
+                    verifier_for(subject_config, spent),
+                    picture_of(row),
+                )
+            except ProviderError as exc:
+                raise HTTPException(502, str(exc)) from exc
 
-        cost = charge(db, "explain", usage)
-        row.explanation_json = result.model_dump_json()
-        row.max_level_shown = max(row.max_level_shown, 2)
-        db.add(row)
-        reindex(db, row)
-        db.commit()
-        return respond(db, row, cost, usage.latency_ms, sum(spent))
+            cost = charged(usage)
+            row.explanation_json = result.model_dump_json()
+            row.max_level_shown = max(row.max_level_shown, 2)
+            db.add(row)
+            reindex(db, row)
+            db.commit()
+            return respond(db, row, cost, usage.latency_ms, sum(spent))
 
     @app.post("/api/checks/{check_id}/solve", dependencies=paid)
     def solve(db: Db, check_id: str, effort: Annotated[str | None, Form()] = None) -> CheckResponse:
@@ -775,31 +819,31 @@ def create_app(
             return respond(db, row, 0.0)
 
         refuse_if_exam(db, row)
-        refuse_over_budget(db)
-        steps, _ = current_steps(row)
-        verification = VerificationResult.model_validate_json(row.verification_json)
-        spent = []
-        try:
-            result, usages = build_solution(
-                subject_config,
-                steps,
-                verification,
-                model(effort),
-                verifier_for(subject_config, spent),
-                picture_of(row),
-            )
-        except NothingToSolveError as exc:
-            raise HTTPException(422, str(exc)) from exc
-        except ProviderError as exc:
-            raise HTTPException(502, str(exc)) from exc
+        with paying(db, "solve", check_id) as charged:
+            steps, _ = current_steps(row)
+            verification = VerificationResult.model_validate_json(row.verification_json)
+            spent = []
+            try:
+                result, usages = build_solution(
+                    subject_config,
+                    steps,
+                    verification,
+                    model(effort),
+                    verifier_for(subject_config, spent),
+                    picture_of(row),
+                )
+            except NothingToSolveError as exc:
+                raise HTTPException(422, str(exc)) from exc
+            except ProviderError as exc:
+                raise HTTPException(502, str(exc)) from exc
 
-        cost = sum(charge(db, "solve", usage) for usage in usages)
-        row.solution_json = result.model_dump_json()
-        row.max_level_shown = 3
-        db.add(row)
-        reindex(db, row)
-        db.commit()
-        return respond(db, row, cost, sum(u.latency_ms for u in usages), sum(spent))
+            cost = charged(*usages)
+            row.solution_json = result.model_dump_json()
+            row.max_level_shown = 3
+            db.add(row)
+            reindex(db, row)
+            db.commit()
+            return respond(db, row, cost, sum(u.latency_ms for u in usages), sum(spent))
 
     def conversation(db: Session, check_id: str) -> list[ChatMessage]:
         return list(
@@ -874,7 +918,23 @@ def create_app(
         prompt = tutor_chat.build_prompt(subject_config)
         picture = picture_of(row)
 
+        try:
+            key = hold(db, "chat", check_id)  # the last thing that can refuse
+        except HTTPException:
+            attachment.unlink(missing_ok=True)
+            raise
+
         def events() -> Iterator[str]:
+            try:
+                yield from answering()
+            finally:
+                # If the answer was kept, its price is settled and this does nothing.
+                # A student who leaves half way does not cut it short (KeepAlive):
+                # it is finished, kept for when they come back, and charged.
+                if key:
+                    purse.give_back(me, key, failed=True)
+
+        def answering() -> Iterator[str]:
             answer: list[str] = []
             usage: Usage | None = None
             try:
@@ -902,6 +962,8 @@ def create_app(
                 )
                 later.add(ChatMessage(check_id=check_id, role="assistant", content="".join(answer)))
                 cost = charge(later, "chat", usage)
+                if key:
+                    purse.spend(later, key)
                 asked = later.get(Check, check_id)
                 if asked is not None:
                     reindex(later, asked)
@@ -928,14 +990,14 @@ def create_app(
         auth,
         Core(
             model=model,
-            refuse_over_budget=refuse_over_budget,
-            charge=charge,
+            paying=paying,
             summary=summary,
             verifier_for=verifier_for,
             one_at_a_time=one_at_a_time,
         ),
     )
-    if settings.accounts_enabled:
+    if purse:
+        add_credit_routes(app, Db, purse)
         add_account_routes(
             app,
             Annotated[AuthSession, Depends(require_session)],

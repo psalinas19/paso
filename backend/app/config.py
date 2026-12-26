@@ -69,6 +69,12 @@ class Settings(BaseSettings):
     smtp_user: str = ""
     smtp_password: str = ""
     mail_from: str = ""
+    #: Credits (app/credits.py), only with accounts: what everybody gets each
+    #: month, the most one person can spend in a day, and prices that replace the
+    #: provisional ones, as JSON: {"check": 6, "chat": 2}.
+    monthly_credits: int = Field(default=100, ge=0)
+    daily_credits: int = Field(default=200, ge=0)
+    credit_prices: dict[str, int] = {}
     data_dir: Path = DATA_DIR
     #: Empty = SQLite file inside data_dir.
     database_url: str = ""

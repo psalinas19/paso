@@ -164,6 +164,28 @@ class UsageLog(Owned, table=True):
     created_at: datetime = Field(default_factory=_now, index=True)
 
 
+class CreditEntry(Owned, table=True):
+    """One movement of somebody's credits. The balance is their sum (app/credits.py)."""
+
+    __table_args__ = (UniqueConstraint("owner_id", "key", "bucket", name="uq_creditentry_key"),)
+
+    id: int | None = Field(default=None, primary_key=True)
+    #: monthly, gift, adjust; held while a call is under way, and then spent,
+    #: failed (the model was asked in vain) or unused (it was not even asked).
+    kind: str
+    #: The month these credits belong to ("2026-12"), or "" if they do not expire.
+    bucket: str = ""
+    #: Negative when they are spent.
+    amount: int
+    action: str = ""
+    #: What it was spent on: the id of the review, when there is one.
+    ref: str = ""
+    note: str = ""
+    #: Same key, same movement: writing it twice is refused by the database.
+    key: str
+    created_at: datetime = Field(default_factory=_now, index=True)
+
+
 class User(SQLModel, table=True):
     """Someone who may come in. Without a password: a code goes to the email."""
 
@@ -171,6 +193,8 @@ class User(SQLModel, table=True):
     #: Lower case, so it is found however it is typed.
     email: str = Field(index=True, unique=True)
     blocked: bool = False
+    #: Credits each month; null for what the server gives everybody.
+    monthly_credits: int | None = None
     created_at: datetime = Field(default_factory=_now)
 
 
@@ -217,7 +241,10 @@ def dump_steps(steps: list[Step]) -> str:
 def make_engine(database_url: str) -> Engine:
     # FastAPI runs sync endpoints in a thread pool, so the SQLite connection
     # must be usable from more than the thread that opened it.
-    return create_engine(database_url, connect_args={"check_same_thread": False})
+    # A paid request holds a connection and takes its credits on a second one: with
+    # a limit, enough of them at once would wait for each other forever. The
+    # thread pool already bounds how many there can be.
+    return create_engine(database_url, connect_args={"check_same_thread": False}, max_overflow=-1)
 
 
 def migrate(database_url: str) -> None:

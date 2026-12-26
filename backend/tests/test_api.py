@@ -236,7 +236,12 @@ def test_check_reads_verifies_and_stores_the_review(client, settings, provider):
     assert statuses["s3"] == "error"
     assert [s["id"] for s in body["recognition"]["steps"]] == ["s1", "s2", "s3"]
     assert body["cost_usd"] == 0.05
-    assert body["usage"] == {"month_spend_usd": 0.05, "budget_usd": 1.0, "checks_this_month": 1}
+    assert body["usage"] == {
+        "month_spend_usd": 0.05,
+        "budget_usd": 1.0,
+        "checks_this_month": 1,
+        "credits": None,
+    }
 
     with Session(make_engine(settings.resolved_database_url)) as db:
         stored = db.exec(select(Check)).one()
