@@ -1,4 +1,4 @@
-import { askConsent, CONSENT_NEEDED } from "../account/consent";
+import { askConsent, CONSENT_NEEDED } from "../account/permission";
 import { noteCredits } from "../account/credits";
 import { ACCOUNTS_URL } from "../account/server";
 import { expire, own, session } from "../account/space";

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { loadConfig } from "../review/api";
 import { giveConsent } from "./api";
-import { onConsentNeeded } from "./consent";
+import { onConsentNeeded } from "./permission";
 import { LegalLinks, TEXTS_VERSION } from "./Legal";
 
 /** Asked once, before the first thing they send to the AI (phase 6d). Mounted for as long as the app is open. */

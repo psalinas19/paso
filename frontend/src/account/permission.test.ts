@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { afterEach, expect, test, vi } from "vitest";
 import { ApiError, postHint, streamChat } from "../review/api";
-import { onConsentNeeded } from "./consent";
+import { onConsentNeeded } from "./permission";
 
 afterEach(() => vi.unstubAllGlobals());
 const config = { url: "https://back.example", token: "secret" };

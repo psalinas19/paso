@@ -210,6 +210,8 @@ frontend/ios/                 proyecto de Xcode generado por Capacitor; PencilPl
 76. **Una ventana (`<dialog>`) abierta desde otra detiene su evento `close`** (`Legal.tsx`): React lo sube, y la de atrás se cierra también.
 77. **Una dirección externa nueva en la app se agrega a `frontend/public/_headers`**, o el navegador la bloquea solo en la versión publicada: `npm run preview` no usa ese archivo.
 
+78. **Dos módulos no pueden distinguirse solo por mayúsculas** (`Consent.tsx` y `consent.ts`): aquí y en GitHub compila, y falla en la laptop con Windows que publica. Lo vigila `src/names.test.ts`.
+
 ## Idioma
 
 Código, nombres y commits en **inglés**. Interfaz, mensajes al usuario, documentación y ADRs en **español** (§4).
