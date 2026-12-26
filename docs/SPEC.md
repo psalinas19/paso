@@ -7,7 +7,7 @@ Libreta inteligente para iPad que revisa, corrige y explica desarrollos de ingen
 
 ## 1. Contexto
 
-- **Usuario:** un solo usuario (yo). Estudiante de Ingeniería en Automatización y Control (UAQ), con experiencia en Python, C++, Django/DRF y PLCs.
+- **Usuario:** un solo usuario (yo). Desde 2026-12-26, a petición mía, el mismo código puede servir también a estudiantes invitados, en un servidor aparte ([Fase 6](plan-fase6-cuentas-y-creditos.md)). Estudiante de Ingeniería en Automatización y Control (UAQ), con experiencia en Python, C++, Django/DRF y PLCs.
 - **Dispositivos:** iPad con Apple Pencil para escribir; laptop Windows (Lenovo P15) para desarrollar. **No tengo Mac.**
 - **Horizonte:** la app se usará **durante toda la carrera** (varios años y semestres). Ver sección 12; las decisiones de diseño deben respetarla.
 - **Sin internet en clase:** en la universidad muchas veces no hay conexión. Escribir y consultar notas (y revisiones ya hechas) funciona **100% offline**; la IA solo se usa cuando hay internet (6.9).
@@ -66,7 +66,7 @@ Libreta inteligente para iPad que revisa, corrige y explica desarrollos de ingen
 **Fuera (no implementar):**
 - App nativa reescrita. (Desde 2026-11-13 se permite un **envoltorio** nativo de la misma PWA, como complemento y no como reemplazo, para recibir el doble toque del Apple Pencil: ver `docs/app-nativa.md`.)
 - ~~Sincronización multiplataforma o multi-dispositivo.~~ Dentro desde 2026-12-24, a petición del usuario ([ADR 0016](decisions/0016-varios-dispositivos.md)).
-- Cuentas o multiusuario, y colaboración.
+- ~~Cuentas o multiusuario.~~ Dentro desde 2026-12-26 ([ADR 0021](decisions/0021-cuentas.md)). La colaboración sigue fuera.
 - Revisión en vivo trazo por trazo.
 - Verificación simbólica de diagramas (circuitos, bloques, DCL, Bode, escalera). El modelo **sí debe leerlos y revisarlos** (convenciones, signos, modelado), pero su juicio queda como `no verificable`.
 - Grabación de audio.
@@ -226,7 +226,7 @@ Compara cada paso con el anterior según su `kind`:
 
 ## 7. API (contrato inicial)
 
-Todas las rutas requieren el header `Authorization: Bearer <APP_TOKEN>` (usuario único, token en `.env`).
+Todas las rutas requieren el header `Authorization: Bearer <APP_TOKEN>` (usuario único, token en `.env`). En un servidor con cuentas, el token es el de la sesión de cada dispositivo ([ADR 0021](decisions/0021-cuentas.md)).
 
 | Método | Ruta | Propósito |
 |---|---|---|

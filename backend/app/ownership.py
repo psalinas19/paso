@@ -45,8 +45,13 @@ def _only_mine(state: ORMExecuteState) -> None:
     if state.is_column_load or state.execution_options.get("everyone"):
         return
     owner = owner_of(state.session)
+    # Table by table: SQLAlchemy cannot take the criterion from a base class
+    # that is not a table itself. Those a query does not use change nothing.
     state.statement = state.statement.options(
-        with_loader_criteria(Owned, lambda cls: cls.owner_id == owner, include_aliases=True)
+        *(
+            with_loader_criteria(table, table.owner_id == owner, include_aliases=True)
+            for table in Owned.__subclasses__()
+        )
     )
 
 

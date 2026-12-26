@@ -1582,7 +1582,7 @@ def test_the_pictures_of_a_copy_are_those_of_its_pages_and_its_photos(tmp_path):
     path = tmp_path / "notebooks" / f"{NOTEBOOK}.paso.json"
     path.parent.mkdir()
     path.write_text(json.dumps(copy), encoding="utf-8")
-    assert sorted(p.stem for p in assets_of_copy(path)) == ids[:2]
+    assert sorted(p.stem for p in assets_of_copy(path, folder)) == ids[:2]
 
 
 def test_a_page_with_a_lot_of_ink_can_be_reviewed(client, settings):
