@@ -409,6 +409,77 @@ def test_a_personal_server_has_no_credits(personal_settings, provider):
     found.dispose()
 
 
+# --- "this review is wrong" -----------------------------------------------------
+
+
+def say_wrong(client, me, check_id, **body):
+    answer = client.post(f"/api/checks/{check_id}/report", headers=me, json=body)
+    assert answer.status_code == 200, answer.text
+    return answer.json()
+
+
+def test_a_wrong_review_gives_back_all_it_cost_once(client, ana, engine):
+    made = review(client, ana).json()
+    client.post(f"/api/checks/{made['id']}/hint", headers=ana)
+    assert of(client, ana)["total"] == 13 and not made["reported"]
+    assert say_wrong(client, ana, made["id"], note="Leyó mal el 7") == {
+        "refunded": 7,
+        "credits": 20,
+    }
+    assert say_wrong(client, ana, made["id"], share=True) == {"refunded": 0, "credits": 20}
+    assert client.get(f"/api/checks/{made['id']}", headers=ana).json()["reported"]
+    latest = of(client, ana)["movements"][0]
+    assert (latest["kind"], latest["amount"]) == ("refund", 7)
+
+
+def test_what_is_given_back_has_a_limit_per_month(purse, settings, engine):
+    tight = credits.Purse(engine, settings.model_copy(update={"refund_credits": 8}))
+    give(tight, 5)
+
+    def cost(ref, now=NOON):
+        key = tight.hold(A, "check", ref, now=now)
+        with OwnedSession(engine, A) as db:
+            tight.spend(db, key)
+            db.commit()
+
+    def back(ref, now=NOON):
+        with OwnedSession(engine, A) as db:
+            return tight.refund(db, ref, now)
+
+    for ref in "vwxyz":
+        cost(ref)
+    assert left(tight) == (0, 0)
+    assert [back(ref) for ref in "zxy"] == [5, 3, 0]
+    assert left(tight) == (3, 5)  # z was paid with the ones that do not expire
+    # A review of a month that is over goes back into the one under way.
+    january = NOON + timedelta(days=31)
+    assert back("v", january) == 5 and left(tight, january) == (25, 5)
+
+
+def test_out_of_credits_says_when_there_will_be_more(purse, settings, engine):
+    for _ in range(4):
+        spend(purse)
+    with pytest.raises(credits.NotEnough, match="Se renuevan el 1 de enero"):
+        purse.hold(A, "check", now=NOON)
+    with OwnedSession(engine, A) as db:
+        credits.set_allowance(db, settings, 0, now=NOON)
+    with pytest.raises(credits.NotEnough, match=r"te quedan 0\.$"):
+        purse.hold(A, "check", now=NOON)
+
+
+def test_the_bank_only_uses_what_its_owner_allowed(client, ana, engine, settings, monkeypatch):
+    from app import case
+
+    monkeypatch.setattr("app.case.get_settings", lambda: settings)
+    ids = [review(client, ana).json()["id"] for _ in range(2)]
+    say_wrong(client, ana, ids[0], share=True)
+    say_wrong(client, ana, ids[1], share=False)
+    with Session(engine) as db:
+        assert case._find(db, ids[0]).id == ids[0]
+        with pytest.raises(case.DraftError):
+            case._find(db, ids[1])
+
+
 # --- the command --------------------------------------------------------------
 
 
@@ -434,6 +505,24 @@ def test_the_command_gives_credits_and_shows_what_they_cost(
     assert of(client, ana)["total"] == 60
     for wrong in (("give", ANA, "0"), ("plan", ANA, "-3"), ("plan", ANA, "mucho")):
         assert run(*wrong)[0] == 1
+    made = review(client, ana).json()["id"]
+    say_wrong(client, ana, made, note="Mi secreto")
+    listed = run("reports")[1].out
+    assert "1 en total" in listed and "Mi secreto" not in listed and made[:8] not in listed
+    say_wrong(client, ana, made, note="Leyó mal", share=True)
+    assert f"{made[:8]}  Leyó mal" in run("reports")[1].out
     shown = run("usage")[1].out
     assert "check" in shown and "0.0500" in shown
-    assert f"{ANA}  ·  le quedan 60  ·  costó 0.05 USD" in shown
+    assert f"{ANA}  ·  le quedan 60  ·  costó 0.10 USD" in shown
+
+
+def test_the_command_deletes_an_account_only_if_its_address_is_typed(
+    client, ana, engine, settings, monkeypatch
+):
+    monkeypatch.setattr("app.accounts.get_settings", lambda: settings)
+    monkeypatch.setattr("builtins.input", lambda _: "sí")
+    assert accounts.main(["delete", ANA]) == 1
+    assert client.get("/api/account", headers=ana).status_code == 200
+    monkeypatch.setattr("builtins.input", lambda _: ANA)
+    assert accounts.main(["delete", ANA]) == 0
+    assert client.get("/api/account", headers=ana).status_code == 401

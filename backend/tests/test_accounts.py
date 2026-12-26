@@ -154,6 +154,7 @@ def settle_in(client, me):
     book["pages"][0]["page"]["asset_id"] = PICTURE
     ok(client.put(f"/api/notebooks/{NOTEBOOK}", headers=me, json=book))
     ok(client.post(f"/api/assets/{PICTURE}", headers=me, files=selection()))
+    ok(client.post(f"/api/checks/{REQUEST}/report", headers=me, json={"note": SECRET}))
     return entry.json()["id"], made.json()["exercises"][0]["id"]
 
 
@@ -197,6 +198,7 @@ def calls(error_id, exercise_id, device_id):
         ("POST", "/api/checks/{check_id}/hint"): (check, {}, 404),
         ("POST", "/api/checks/{check_id}/level/2"): (check, {}, 404),
         ("POST", "/api/checks/{check_id}/solve"): (check, {}, 404),
+        ("POST", "/api/checks/{check_id}/report"): (check, {"json": {"share": True}}, 404),
         ("GET", "/api/checks/{check_id}/chat"): (check, {}, 404),
         ("POST", "/api/checks/{check_id}/chat"): (check, {"data": {"message": "hola"}}, 404),
         ("POST", "/api/review/generate"): (
@@ -213,6 +215,8 @@ def calls(error_id, exercise_id, device_id):
         ("POST", "/api/assets/{asset_id}"): ({"asset_id": PICTURE}, {"files": selection()}, 200),
         ("DELETE", "/api/account/devices/{device_id}"): ({"device_id": device_id}, {}, 404),
         ("DELETE", "/api/auth/session"): ({}, {}, 200),
+        # Needs a session, and hers was just closed: tried on its own further down.
+        ("POST", "/api/account/delete"): ({}, {"json": {"email": ANA}}, 401),
     }
 
 
@@ -289,6 +293,8 @@ def test_no_route_reaches_what_belongs_to_another_account(
 
     # The same requests do work for Ana: they were refused for whose they are, nothing else.
     for (method, path), request in table.items():
+        if path == "/api/account/delete":
+            continue
         answer = send(client, ana, method, path, request)
         assert answer.status_code == 200, (method, path, answer.text)
 
@@ -307,9 +313,11 @@ def test_an_attempt_and_an_exam_cannot_use_what_another_account_wrote(client, se
 def test_each_one_sees_their_own_spending_and_the_server_adds_up_all(client, settled, engine):
     ana, beto, _, _ = settled
     spent = client.get("/api/usage", headers=ana).json()
-    assert spent["month_spend_usd"] > 0 and spent["checks_this_month"] == 1
+    assert spent["credits"] < 100 and spent["checks_this_month"] == 1
     nothing = client.get("/api/usage", headers=beto).json()
-    assert nothing["month_spend_usd"] == 0 and nothing["checks_this_month"] == 0
+    assert nothing["credits"] == 100 and nothing["checks_this_month"] == 0
+    # What it costs whoever runs the server is not told to anybody.
+    assert spent["month_spend_usd"] == spent["budget_usd"] == nothing["budget_usd"] == 0
 
     with Session(engine) as db:
         db.add(UsageLog(endpoint="check", model="m", cost_usd=100.0))
@@ -694,3 +702,49 @@ def test_the_ids_of_the_test_are_ids_the_app_would_make():
 
     assert NOTEBOOK_ID.fullmatch(PICTURE) and re.fullmatch(r"[0-9a-f]{32}", REQUEST)
     assert Check.__tablename__ == "check"
+
+
+def test_deleting_an_account_leaves_nothing_of_it(app, client, settled, engine, settings):
+    ana, beto, _, _ = settled
+    settle = client.put(
+        f"/api/notebooks/{PICTURE}", headers=beto, json=exported(notebook_id=PICTURE, title="Mío")
+    )
+    assert settle.status_code == 200
+    his = everything_of(engine, settings, BETO)
+    with Session(engine) as db:
+        gone = accounts.find(db, ANA).id
+        cost = month_spend(db, everyone=True)
+
+    wrong = client.post("/api/account/delete", headers=ana, json={"email": BETO})
+    assert wrong.status_code == 422 and client.get("/api/account", headers=ana).status_code == 200
+
+    typed = {"email": f" {ANA.upper()} "}
+    assert client.post("/api/account/delete", headers=ana, json=typed).status_code == 200
+    assert client.get("/api/account", headers=ana).status_code == 401
+    # Byte by byte, in the database and out of it: neither the words nor the id.
+    for file in settings.data_dir.rglob("*"):
+        assert gone not in str(file)
+        if file.is_file() and not file.name.endswith(("-wal", "-shm")):
+            data = file.read_bytes().lower()  # the search index keeps words in lower case
+            for private in (SECRET, ANA, gone, REQUEST):
+                assert private.lower().encode() not in data, (file, private)
+    assert everything_of(engine, settings, BETO) == his
+    # The month's limit still counts what it cost.
+    with Session(engine) as db:
+        assert month_spend(db, everyone=True) == pytest.approx(cost)
+
+
+def test_a_table_with_the_deleted_owners_cost_cannot_be_an_account():
+    from app.ownership import GONE, USER_ID
+
+    assert not USER_ID.fullmatch(GONE)
+
+
+def test_whoever_signs_out_can_come_back_at_once(client, engine, outbox):
+    ana = come_in(client, engine, outbox, ANA)
+    client.delete("/api/auth/session", headers=ana)
+    ask_code(client, ANA)
+    assert len(outbox) == 2
+    # But a code nobody has used yet is not sent again on every tap.
+    ask_code(client, ANA)
+    assert len(outbox) == 2

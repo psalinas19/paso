@@ -1,0 +1,208 @@
+{
+ "recognition": {
+  "schema_version": 1,
+  "subject": "general",
+  "steps": [
+   {
+    "id": "s1",
+    "latex": "3(x - 2) = 2x + 5",
+    "sympy": "Eq(3*(x - 2), 2*x + 5)",
+    "kind": "equation",
+    "relation": "given",
+    "derives_from": [],
+    "confidence": 0.95,
+    "legible": true,
+    "notes": null,
+    "box": null
+   },
+   {
+    "id": "s2",
+    "latex": "3x - 2 = 2x + 5",
+    "sympy": "Eq(3*x - 2, 2*x + 5)",
+    "kind": "equation",
+    "relation": "equivalent",
+    "derives_from": [
+     "s1"
+    ],
+    "confidence": 0.95,
+    "legible": true,
+    "notes": null,
+    "box": null
+   },
+   {
+    "id": "s3",
+    "latex": "x = 7",
+    "sympy": "Eq(x, 7)",
+    "kind": "equation",
+    "relation": "equivalent",
+    "derives_from": [
+     "s2"
+    ],
+    "confidence": 0.95,
+    "legible": true,
+    "notes": null,
+    "box": null
+   }
+  ],
+  "model": "ejemplo",
+  "warnings": []
+ },
+ "verification": {
+  "schema_version": 1,
+  "subject": "general",
+  "steps": [
+   {
+    "step_id": "s1",
+    "status": "correct",
+    "detail": "Dato del problema: no hay nada que comprobar.",
+    "method_used": "given",
+    "depends_on_error": null
+   },
+   {
+    "step_id": "s2",
+    "status": "error",
+    "detail": "No se sostiene. La diferencia es -4.",
+    "method_used": "simplify",
+    "depends_on_error": null
+   },
+   {
+    "step_id": "s3",
+    "status": "correct",
+    "detail": "Son soluciones de la ecuación anterior. Es consistente con el paso 2, que tiene un error.",
+    "method_used": "roots",
+    "depends_on_error": "s2"
+   }
+  ]
+ },
+ "hint": {
+  "schema_version": 1,
+  "step_id": "s2",
+  "basis": "verified",
+  "verified": "El verificador simbólico comprobó que el paso 2 tiene un error: No se sostiene. La diferencia es -4.",
+  "hint": "Al quitar el paréntesis, ¿a cuántos términos multiplica el 3?",
+  "error_type": null,
+  "error_label": null,
+  "topic": null,
+  "model": "ejemplo"
+ },
+ "explanation": {
+  "schema_version": 1,
+  "overview": "Es una ecuación lineal: se quita el paréntesis y se despeja $x$.",
+  "notes": [
+   {
+    "step_id": "s2",
+    "note": "El 3 multiplica a todo el paréntesis: a la $x$ y también al $-2$."
+   },
+   {
+    "step_id": "s3",
+    "note": "Despejaste bien. El resultado sale mal porque viene del renglón anterior."
+   }
+  ],
+  "failing_step_id": "s2",
+  "basis": "verified",
+  "corrected": {
+   "step_id": "s2",
+   "latex": "3x - 6 = 2x + 5",
+   "sympy": "Eq(3*x - 6, 2*x + 5)",
+   "verified": true,
+   "detail": "Equivalencia: coincide."
+  },
+  "correction_rejected": false,
+  "next_step": "Pasa el $2x$ a la izquierda y el $-6$ a la derecha.",
+  "takeaway": "Lo que está afuera del paréntesis multiplica a cada término de adentro.",
+  "model": "ejemplo"
+ },
+ "solution": {
+  "schema_version": 1,
+  "goal": "Encontrar el valor de $x$ que cumple la ecuación.",
+  "method": "Quitar el paréntesis y dejar la $x$ sola de un lado.",
+  "steps": [
+   {
+    "step": {
+     "id": "g1",
+     "latex": "3(x - 2) = 2x + 5",
+     "sympy": "Eq(3*(x - 2), 2*x + 5)",
+     "kind": "equation",
+     "relation": "given",
+     "derives_from": [],
+     "confidence": 0.95,
+     "legible": true,
+     "notes": null,
+     "box": null
+    },
+    "why": "",
+    "status": "correct",
+    "detail": "Dato del problema: no hay nada que comprobar.",
+    "given": true
+   },
+   {
+    "step": {
+     "id": "r1",
+     "latex": "3x - 6 = 2x + 5",
+     "sympy": "Eq(3*x - 6, 2*x + 5)",
+     "kind": "equation",
+     "relation": "equivalent",
+     "derives_from": [
+      "g1"
+     ],
+     "confidence": 0.95,
+     "legible": true,
+     "notes": null,
+     "box": null
+    },
+    "why": "Se reparte el 3: $3x - 6$.",
+    "status": "correct",
+    "detail": "Equivalencia: coincide.",
+    "given": false
+   },
+   {
+    "step": {
+     "id": "r2",
+     "latex": "x - 6 = 5",
+     "sympy": "Eq(x - 6, 5)",
+     "kind": "equation",
+     "relation": "equivalent",
+     "derives_from": [
+      "r1"
+     ],
+     "confidence": 0.95,
+     "legible": true,
+     "notes": null,
+     "box": null
+    },
+    "why": "Se resta $2x$ en ambos lados.",
+    "status": "correct",
+    "detail": "Equivalencia: coincide.",
+    "given": false
+   },
+   {
+    "step": {
+     "id": "r3",
+     "latex": "x = 11",
+     "sympy": "Eq(x, 11)",
+     "kind": "equation",
+     "relation": "result",
+     "derives_from": [
+      "r2"
+     ],
+     "confidence": 0.95,
+     "legible": true,
+     "notes": null,
+     "box": null
+    },
+    "why": "Se suma 6.",
+    "status": "correct",
+    "detail": "Son soluciones de la ecuación anterior.",
+    "given": false
+   }
+  ],
+  "answer": "$x = 11$",
+  "check": "Con $x = 11$: $3(11 - 2) = 27$ y $2(11) + 5 = 27$.",
+  "verified": true,
+  "checked_steps": 3,
+  "unchecked_steps": 0,
+  "wrong_steps": 0,
+  "attempts": 1,
+  "model": "ejemplo"
+ }
+}

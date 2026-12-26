@@ -1,3 +1,4 @@
+import { Price } from "../account/Price";
 import { useId, type ReactNode } from "react";
 import { GearIcon, Icon, PlusIcon } from "../icons";
 
@@ -143,12 +144,12 @@ export function Toolbar(p: Props) {
           </Button>
           {p.hasSelection && (
             <button type="button" className="tool review-button" onClick={p.onReview}>
-              Revisar
+              Revisar<Price of="check" short />
             </button>
           )}
           {p.hasSelection && (
             <button type="button" className="tool plot-button" onClick={p.onPlot}>
-              Graficar
+              Graficar<Price of="plot" short />
             </button>
           )}
           {p.hasSelection && !p.photo && (

@@ -2,6 +2,9 @@ import katex from "katex";
 import "katex/dist/katex.min.css";
 import { useLiveQuery } from "dexie-react-hooks";
 import { useEffect, useState } from "react";
+import { credits, usePurse } from "../account/credits";
+import { Price } from "../account/Price";
+import { Report } from "../account/Report";
 import { db, type QueuedReview, type Review } from "../db";
 import { latexFilename, reviewToLatex } from "../export/latex";
 import { shareFile } from "../export/notebook";
@@ -13,7 +16,8 @@ import { describeTiming, splitMath, summarise } from "./merge";
 
 export type ReviewState =
   | { kind: "loading"; since: number }
-  | { kind: "error"; message: string }
+  /** `connect`: it is a matter of coming in, and there is a button for that. */
+  | { kind: "error"; message: string; connect?: boolean }
   /** Asked for without a connection: kept in the queue instead of sent. */
   | { kind: "queued"; reason: string; pending: number }
   | { kind: "result"; review: Review }
@@ -68,6 +72,8 @@ export interface ReviewActions {
   onSaveError(stepId: string): Promise<void>;
   onChangeError(id: number, change: { error_type?: string | null; topic?: string | null; resolved?: boolean }): Promise<void>;
   onRemoveError(id: number): Promise<void>;
+  /** "This review is wrong": gives its credits back. Returns how many. */
+  onReport(note: string, share: boolean): Promise<number>;
 }
 
 /** What the panel knows of the error bank: this review's entries and the subjects' pickers. */
@@ -165,7 +171,7 @@ function Chat({ review, onChat, hasSelection }: { review: Review; onChat: Review
   const [draft, setDraft] = useState("");
   const [pending, setPending] = useState<{ question: string; answer: string } | null>(null);
   const [error, setError] = useState("");
-  const messages = review.chat ?? [];
+  const messages = review.chat ?? [], charged = !!usePurse();
   const send = (question: string) => {
     const text = question.trim();
     if (!text || pending) return;
@@ -188,7 +194,7 @@ function Chat({ review, onChat, hasSelection }: { review: Review; onChat: Review
   return (
     <section className="chat" aria-label="Chat con el tutor">
       <h3>Pregúntale al tutor</h3>
-      <p className="muted">Lo que responde es del modelo y puede equivocarse. Cada pregunta cuesta unos centavos.</p>
+      <p className="muted">Lo que responde es del modelo y puede equivocarse. Cada pregunta {charged ? <>cuesta<Price of="chat" plain />, también las de abajo</> : "cuesta unos centavos"}.</p>
       <ol className="talk">
         {messages.map((m, i) => (
           <li key={i} className={m.role}>{m.role === "user" ? <p>{m.content}{m.attached && <small>Con una selección de la hoja</small>}</p> : <Markdown source={m.content} />}</li>
@@ -217,7 +223,7 @@ function Chat({ review, onChat, hasSelection }: { review: Review; onChat: Review
         ) : (
           <p className="muted">Para mostrarle otra parte de la hoja, selecciónala con el lazo.</p>
         )}
-        <button type="submit" className="primary" disabled={!!pending || !draft.trim()}>Enviar</button>
+        <button type="submit" className="primary" disabled={!!pending || !draft.trim()}>Enviar<Price of="chat" /></button>
       </form>
     </section>
   );
@@ -246,7 +252,7 @@ function StepEditor({ step, onSave, onCancel }: { step: Step; onSave: (latex: st
       {error && <p className="bad" role="alert">{error}</p>}
       <div className="row">
         <button type="button" className="primary" disabled={busy || !latex.trim()} onClick={save}>
-          {busy ? "Verificando de nuevo…" : "Guardar y verificar"}
+          {busy ? "Verificando de nuevo…" : <>Guardar y verificar<Price of="correct" /></>}
         </button>
         <button type="button" disabled={busy} onClick={onCancel}>Cancelar</button>
       </div>
@@ -373,6 +379,7 @@ function SolutionSection({ solution }: { solution: Solution }) {
 function Help({ review, doubtful, actions }: { review: Review; doubtful: boolean; actions: ReviewActions }) {
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
+  const charged = !!usePurse();
   const ask = (what: string, run: () => Promise<void>) => () => {
     setBusy(what);
     setError("");
@@ -382,9 +389,9 @@ function Help({ review, doubtful, actions }: { review: Review; doubtful: boolean
     });
   };
   const offers = [
-    !review.hint && { id: "hint", label: "Pista", waiting: "Pensando la pista…", run: actions.onHint },
-    !review.explanation && { id: "explain", label: "Explícame", waiting: "Preparando la explicación…", run: actions.onExplain },
-    !review.solution && { id: "solve", label: "Ver solución", waiting: "Resolviendo y comprobando…", run: actions.onSolve },
+    !review.hint && { id: "hint" as const, label: "Pista", waiting: "Pensando la pista…", run: actions.onHint },
+    !review.explanation && { id: "explain" as const, label: "Explícame", waiting: "Preparando la explicación…", run: actions.onExplain },
+    !review.solution && { id: "solve" as const, label: "Ver solución", waiting: "Resolviendo y comprobando…", run: actions.onSolve },
   ].filter((offer) => !!offer);
   if (!offers.length) return null;
   return (
@@ -392,14 +399,14 @@ function Help({ review, doubtful, actions }: { review: Review; doubtful: boolean
       <div className="row">
         {offers.map((offer) => (
           <button key={offer.id} type="button" className="primary" disabled={!!busy} onClick={ask(offer.id, offer.run)}>
-            {busy === offer.id ? offer.waiting : offer.label}
+            {busy === offer.id ? offer.waiting : <>{offer.label}<Price of={offer.id} /></>}
           </button>
         ))}
       </div>
       <p className={doubtful ? "doubt" : "muted"}>
         {doubtful
           ? "Hay pasos de lectura dudosa. Corrígelos antes: la ayuda se escribe sobre lo que se leyó."
-          : "La pista orienta sin dar la respuesta; la explicación dice por qué; la solución lo resuelve. Cada una cuesta unos centavos."}
+          : "La pista orienta sin dar la respuesta; la explicación dice por qué; la solución lo resuelve." + (charged ? "" : " Cada una cuesta unos centavos.")}
       </p>
       {error && <p className="bad" role="alert">{error}</p>}
     </section>
@@ -412,6 +419,7 @@ export function Result({ review, actions, bank, hasSelection = false }: { review
   const corrected = new Set(review.corrected ?? []);
   const doubtful = review.recognition.steps.some((step) => step.confidence < LOW_CONFIDENCE);
   const summary = summarise(review);
+  const purse = usePurse();
   const notes = new Map((review.explanation?.notes ?? []).map((n) => [n.step_id, n.note]));
   const numberOf = (stepId: string) => review.recognition.steps.findIndex((step) => step.id === stepId) + 1;
   const pointed = new Set([review.hint?.step_id, review.explanation?.failing_step_id].filter(Boolean));
@@ -481,7 +489,9 @@ export function Result({ review, actions, bank, hasSelection = false }: { review
       </ol>
       {review.recognition.warnings.length > 0 && <p className="muted">{review.recognition.warnings.join(" ")}</p>}
       {/* A review read back from the backend carries no running cost: say nothing rather than "0". */}
-      {(actions || review.cost_usd > 0) && (
+      {purse && actions && <p className="muted cost">Te quedan {credits(purse.total)}.</p>}
+      {purse && actions && !locked && <Report key={`report-${review.id}`} done={!!review.reported} onReport={actions.onReport} />}
+      {!purse && review.budget_usd > 0 && (actions || review.cost_usd > 0) && (
         <p className="muted cost">
           {review.cost_usd > 0 && `Esta revisión: ${review.cost_usd.toFixed(3)} USD · `}Mes: {review.month_spend_usd.toFixed(2)} de{" "}
           {review.budget_usd.toFixed(2)} USD
@@ -501,7 +511,7 @@ export function Result({ review, actions, bank, hasSelection = false }: { review
       ) : (
         !!review.chat?.length && (
           <section className="chat" aria-label="Chat con el tutor">
-            <h3>Lo que preguntaste</h3>
+            <h3>{review.example ? "También puedes preguntarle al tutor" : "Lo que preguntaste"}</h3>
             <ol className="talk">
               {review.chat.map((m, i) => (
                 <li key={i} className={m.role}>{m.role === "user" ? <p>{m.content}{m.attached && <small>Con una selección de la hoja</small>}</p> : <Markdown source={m.content} />}</li>
@@ -519,6 +529,7 @@ function Queue({ notebookId, onSend, onOpen }: { notebookId: string; onSend: (it
   const items = useLiveQuery(() => db.queue.where("notebook_id").equals(notebookId).sortBy("created_at"), [notebookId]);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
+  const charged = !!usePurse();
   if (!items) return null;
   if (!items.length) return <p className="muted">No hay revisiones en espera.</p>;
   const send = async (list: QueuedReview[]) => {
@@ -539,14 +550,14 @@ function Queue({ notebookId, onSend, onOpen }: { notebookId: string; onSend: (it
   };
   return (
     <>
-      <p className="muted">Se guardaron porque no había conexión. No se envían solas: cada una cuesta unos centavos.</p>
+      <p className="muted">Se guardaron porque no había conexión. No se envían solas{charged ? ", porque cada una gasta créditos" : ": cada una cuesta unos centavos"}.</p>
       {items.length > 1 && <button type="button" className="primary" disabled={!!busy} onClick={() => void send(items)}>Enviar las {items.length}</button>}
       {error && <p className="bad" role="alert">{error}</p>}
       <ul className="history">
         {items.map((item) => (
           <li key={item.id} className="queued">
             <span>{new Date(item.created_at).toLocaleString("es-MX", { dateStyle: "medium", timeStyle: "short" })}</span>
-            <button type="button" disabled={!!busy} onClick={() => void send([item])}>{busy === item.id ? "Enviando…" : "Enviar"}</button>
+            <button type="button" disabled={!!busy} onClick={() => void send([item])}>{busy === item.id ? "Enviando…" : <>Enviar<Price of="check" /></>}</button>
             <button type="button" className="quiet" disabled={!!busy} aria-label="Quitar de la cola" onClick={() => void db.queue.delete(item.id)}>Quitar</button>
           </li>
         ))}
@@ -592,7 +603,7 @@ function LiveResult({ review, actions, hasSelection }: { review: Review; actions
 }
 
 /** Side panel: what the model read, step by step, and what the verifier says about each. */
-export function ReviewPanel({ state, hasSelection, notebookId, actions, onSendQueued, onOpen, onClose }: {
+export function ReviewPanel({ state, hasSelection, notebookId, actions, onSendQueued, onOpen, onConnect, onStartOwn, onClose }: {
   state: ReviewState;
   /** Something is selected with the lasso: the chat can be shown it. */
   hasSelection: boolean;
@@ -600,6 +611,10 @@ export function ReviewPanel({ state, hasSelection, notebookId, actions, onSendQu
   actions: ReviewActions;
   onSendQueued: (item: QueuedReview) => Promise<Review>;
   onOpen: (review: Review) => void;
+  /** Go and come in. */
+  onConnect: () => void;
+  /** Leave the example for a page of one's own. */
+  onStartOwn: () => void;
   onClose: () => void;
 }) {
   return (
@@ -613,8 +628,16 @@ export function ReviewPanel({ state, hasSelection, notebookId, actions, onSendQu
           Leyendo tu desarrollo… <Elapsed since={state.since} />
         </p>
       )}
-      {state.kind === "error" && <p className="bad" role="alert">{state.message}</p>}
-      {state.kind === "result" && <LiveResult review={state.review} actions={actions} hasSelection={hasSelection} />}
+      {state.kind === "error" && <p className={state.connect ? "idle" : "bad"} role="alert">{state.message}</p>}
+      {state.kind === "error" && state.connect && <button type="button" className="primary" onClick={onConnect}>Entrar con mi correo</button>}
+      {state.kind === "result" && state.review.example && (
+        <div className="example">
+          <p>Esto es un <strong>ejemplo</strong>: así se ve un ejercicio revisado. El error está en el renglón 2; el 3 lleva ✓ porque se sigue bien del anterior, aunque arrastre su error. Toca las marcas de la hoja para ver cada uno.</p>
+          <button type="button" className="primary" onClick={onStartOwn}>Escribir el mío</button>
+        </div>
+      )}
+      {state.kind === "result" && state.review.example && <Result review={state.review} />}
+      {state.kind === "result" && !state.review.example && <LiveResult review={state.review} actions={actions} hasSelection={hasSelection} />}
       {state.kind === "queued" && (
         <p role="status">
           {state.reason} La guardé en la cola: {state.pending === 1 ? "hay una revisión en espera" : `hay ${state.pending} revisiones en espera`}.

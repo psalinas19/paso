@@ -1,4 +1,8 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { Account } from "../account/Account";
+import { credits, usePurse } from "../account/credits";
+import { ACCOUNTS_URL } from "../account/server";
+import { session } from "../account/space";
 import { BackupLine } from "../backup/BackupLine";
 import { describeServerBackup } from "../backup/describe";
 import { changeWriting, PAPERS, useWritingPrefs } from "../canvas/prefs";
@@ -8,13 +12,14 @@ import { Recover } from "./Recover";
 
 declare const __BUILT__: string;
 
-export type Section = "writing" | "guide" | "ai" | "server" | "about";
+export type Section = "account" | "writing" | "guide" | "ai" | "server" | "about";
 
 const SECTIONS: { id: Section; name: string }[] = [
+  ...(ACCOUNTS_URL || session ? [{ id: "account" as const, name: "Mi cuenta" }] : []),
   { id: "writing", name: "Escritura y gestos" },
   { id: "guide", name: "Guía rápida" },
   { id: "ai", name: "Revisión con IA" },
-  { id: "server", name: "Servidor y respaldo" },
+  { id: "server", name: session ? "Copia de tus notas" : "Servidor y respaldo" },
   { id: "about", name: "Acerca de" },
 ];
 
@@ -89,8 +94,10 @@ const SPEED_NAMES: { id: Speed; name: string }[] = [
 function Reviewing() {
   const [config, setConfig] = useState(loadConfig);
   const [usage, setUsage] = useState<UsageSummary | null>(null);
+  const purse = usePurse();
   const [problem, setProblem] = useState("");
   useEffect(() => {
+    if (session) return; // credits are in "Mi cuenta"
     let alive = true;
     getUsage(loadConfig()).then((u) => alive && setUsage(u), (e: Error) => alive && setProblem(e.message));
     return () => {
@@ -100,9 +107,11 @@ function Reviewing() {
   const speed = config.speed ?? "careful";
   return (
     <>
-      <h3>Gasto de este mes</h3>
+      <h3>{session ? "Créditos" : "Gasto de este mes"}</h3>
       <div className="card">
-        {usage ? (
+        {session ? (
+          <Row title={purse ? `Te quedan ${credits(purse.total)}` : "Sin consultar"} note="En qué se fueron, y cuándo llegan los siguientes, está en Mi cuenta." />
+        ) : usage ? (
           <Row
             title={`${usage.month_spend_usd.toFixed(2)} de ${usage.budget_usd.toFixed(2)} USD`}
             note={`${usage.checks_this_month === 1 ? "1 revisión" : `${usage.checks_this_month} revisiones`} este mes. Al llegar al límite, la app deja de revisar hasta el mes siguiente.`}
@@ -117,7 +126,7 @@ function Reviewing() {
       <div className="card">
         <Row
           title="Cuánto piensa antes de responder"
-          note="Más rápida tarda y cuesta menos, pero puede leer o explicar peor. El panel de cada revisión dice cuánto tardó, para que compares."
+          note={`${session ? "Más rápida tarda menos, pero puede leer o explicar peor. Los créditos son los mismos." : "Más rápida tarda y cuesta menos, pero puede leer o explicar peor."} El panel de cada revisión dice cuánto tardó, para que compares.`}
         >
           <Choice
             label="Velocidad de respuesta"
@@ -162,10 +171,25 @@ function Server({ onError }: { onError(message: string): void }) {
     setBusy(false);
   };
 
+  const copies = (
+    <>
+      <h3>Copia de tus cuadernos</h3>
+      <div className="card">
+        <BackupLine onError={onError} />
+      </div>
+      <h3>Recuperar cuadernos</h3>
+      <div className="card">
+        <Recover onError={onError} />
+      </div>
+    </>
+  );
+  // With an account there is no address to choose.
+  if (session) return copies;
   return (
     <>
       <h3>Tu servidor</h3>
       <div className="card fields">
+        {ACCOUNTS_URL && <p className="muted">Solo si tienes un servidor propio. Con una cuenta no hace falta.</p>}
         <label>
           Dirección
           <input
@@ -190,14 +214,7 @@ function Server({ onError }: { onError(message: string): void }) {
         </button>
         {status && <p className={status.ok ? "ok" : "bad"} role="status">{status.text}</p>}
       </div>
-      <h3>Copia de tus cuadernos</h3>
-      <div className="card">
-        <BackupLine onError={onError} />
-      </div>
-      <h3>Recuperar cuadernos</h3>
-      <div className="card">
-        <Recover onError={onError} />
-      </div>
+      {copies}
     </>
   );
 }
@@ -209,14 +226,14 @@ function About() {
       <div className="card">
         <Row title="Versión" note={new Date(__BUILT__).toLocaleString("es-MX", { dateStyle: "long", timeStyle: "short" })} />
         <Row title="Actualizar" note="Una versión nueva se descarga sola al abrir la app con internet y empieza a usarse la siguiente vez. Ciérrala del todo desde el selector de apps y vuelve a abrirla." />
-        <Row title="Tus notas" note="Viven en este equipo, con copia en tu servidor. No borres el ícono de la pantalla de inicio: con él se van las que aún no tengan copia." />
+        <Row title="Tus notas" note="Viven en este equipo, con copia en el servidor cuando estás conectado. No borres el ícono de la pantalla de inicio: con él se van las que aún no tengan copia." />
       </div>
     </>
   );
 }
 
 /** Everything that can be set, in one place and by subject. Changes apply at once: there is nothing to save. */
-export function Settings({ start = "writing", onClose }: { start?: Section; onClose(): void }) {
+export function Settings({ start = "writing", onExample, onClose }: { start?: Section; onExample(): void; onClose(): void }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [section, setSection] = useState(start);
   // Said in here: the app's own notices are behind this window.
@@ -243,7 +260,18 @@ export function Settings({ start = "writing", onClose }: { start?: Section; onCl
           <div className="body" key={section}>
             {problem && <p className="bad" role="alert">{problem}</p>}
             {section === "writing" && <Writing />}
-            {section === "guide" && <Guide />}
+            {section === "account" && <Account row={Row} onError={setProblem} />}
+            {section === "guide" && (
+              <>
+                <h3>Verlo funcionando</h3>
+                <div className="card">
+                  <Row title="Cuaderno de ejemplo" note="Un ejercicio ya revisado y explicado, para ver qué hace Write. No gasta nada.">
+                    <button type="button" onClick={onExample}>Abrir el ejemplo</button>
+                  </Row>
+                </div>
+                <Guide />
+              </>
+            )}
             {section === "ai" && <Reviewing />}
             {section === "server" && <Server onError={setProblem} />}
             {section === "about" && <About />}

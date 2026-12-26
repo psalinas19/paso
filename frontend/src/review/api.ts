@@ -1,3 +1,7 @@
+import { noteCredits } from "../account/credits";
+import { ACCOUNTS_URL } from "../account/server";
+import { expire, own, session } from "../account/space";
+
 // Client for the review backend (SPEC 7). The backend holds the Anthropic key;
 // this side only knows where the backend is and our own shared token.
 
@@ -30,6 +34,8 @@ export interface UsageSummary {
   month_spend_usd: number;
   budget_usd: number;
   checks_this_month: number;
+  /** What is left of them; null on a personal server, which charges nobody. */
+  credits?: number | null;
 }
 
 /**
@@ -168,6 +174,7 @@ export interface CheckResponse {
   progress?: PracticeProgress | null;
   /** Cost of this call alone. */
   cost_usd: number;
+  reported?: boolean;
   /** Seconds this call spent waiting for the model and checking the steps. */
   model_seconds?: number;
   verify_seconds?: number;
@@ -189,7 +196,7 @@ export interface BackendConfig {
   speed?: Speed;
 }
 
-const KEY = "paso:backend";
+const KEY = own("backend");
 
 /**
  * Reduce whatever was pasted to the server's address alone. People paste the
@@ -216,13 +223,16 @@ export function loadConfig(): BackendConfig {
     const saved = JSON.parse(localStorage.getItem(KEY) ?? "{}");
     // Normalised on read too, so an address saved by an older version just works.
     const speed = SPEEDS.find((s) => s.id === saved.speed)?.id ?? "careful";
+    if (session) return { url: session.url, token: session.token, speed };
     return { url: backendOrigin(String(saved.url ?? "")), token: cleanToken(String(saved.token ?? "")), speed };
   } catch {
-    return { url: "", token: "", speed: "careful" };
+    return { url: session?.url ?? "", token: session?.token ?? "", speed: "careful" };
   }
 }
 
 export function saveConfig(config: BackendConfig) {
+  // With an account the address and the session are not chosen here: only how fast.
+  if (session) return localStorage.setItem(KEY, JSON.stringify({ speed: config.speed ?? "careful" }));
   localStorage.setItem(KEY, JSON.stringify({ url: backendOrigin(config.url), token: cleanToken(config.token), speed: config.speed ?? "careful" }));
 }
 
@@ -242,12 +252,23 @@ export const isUnreachable = (message: string) => /^(No se pudo conectar|Sin con
 /** Why no answer came. The first words matter: a review that could not be sent is kept in the queue (CanvasView). */
 function unreachable(error: unknown): Error {
   if ((error as DOMException)?.name === "TimeoutError") return new Error("El backend tardó demasiado en responder.");
-  return new Error("No se pudo conectar con el backend. ¿Hay internet, y la dirección en Configuración → Servidor es la correcta?");
+  return new Error("No se pudo conectar con el backend. ¿Hay internet?" + (session ? "" : " ¿Y es correcta la dirección en Configuración → Servidor?"));
 }
 
-async function call<T>(config: BackendConfig, path: string, init: RequestInit = {}): Promise<T> {
-  if (!config.url || !config.token) throw new Error("Falta conectar el servidor: pon su dirección y el token en Configuración → Servidor.");
-  if (!navigator.onLine) throw new Error("Sin conexión: esto necesita internet.");
+/** There is nobody to ask: whoever writes has not come in, or was signed out. */
+export class NotConnected extends Error {}
+
+function requireServer(config: BackendConfig) {
+  if (config.url && config.token) return;
+  throw new NotConnected(
+    session ? "Tu sesión se cerró. Vuelve a entrar en Configuración → Mi cuenta: tus notas siguen aquí."
+      : ACCOUNTS_URL ? "Para usar la IA entra con tu correo en Configuración → Mi cuenta. Escribir no lo necesita."
+        : "Falta conectar el servidor: pon su dirección y el token en Configuración → Servidor.",
+  );
+}
+
+export async function call<T>(config: BackendConfig, path: string, init: RequestInit = {}): Promise<T> {
+  requireServer(config);
   const headers: Record<string, string> = { Authorization: `Bearer ${config.token}` };
   if (typeof init.body === "string") {
     // The error bank takes JSON; it never reaches the model, so it carries no speed.
@@ -258,11 +279,28 @@ async function call<T>(config: BackendConfig, path: string, init: RequestInit = 
     body.set("effort", SPEEDS.find((s) => s.id === config.speed)?.effort ?? "high");
     init = { ...init, body };
   }
+  try {
+    const answer = await request<T>(config.url + path, { ...init, headers });
+    noteCredits((answer as { usage?: UsageSummary } | null)?.usage?.credits);
+    return answer;
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 401) closed(config);
+    throw error;
+  }
+}
+
+/** The server does not take this session any more. Only the one in use: an answer can be about an older one. */
+function closed(config: BackendConfig) {
+  if (session && config.token === session.token) expire();
+}
+
+/** One request and its answer, or an error with a message in Spanish. */
+export async function request<T>(url: string, init: RequestInit): Promise<T> {
+  if (!navigator.onLine) throw new Error("Sin conexión: esto necesita internet.");
   let response: Response;
   try {
-    response = await fetch(config.url + path, {
+    response = await fetch(url, {
       ...init,
-      headers,
       // A careful solution can take minutes; give up rather than spin forever.
       signal: AbortSignal.timeout(init.method === "POST" ? 660_000 : init.method === "PUT" ? 300_000 : 60_000),
     });
@@ -284,7 +322,7 @@ async function call<T>(config: BackendConfig, path: string, init: RequestInit = 
     const detail = (body as { detail?: unknown } | null | undefined)?.detail;
     // A route the server has never heard of: it is running a version older than this app.
     if (status === 404 && detail === "Not Found") {
-      throw new ApiError("El backend es de una versión anterior y no conoce esta función. Actualízalo con fly deploy.", status);
+      throw new ApiError(ACCOUNTS_URL && url.startsWith(ACCOUNTS_URL) ? "El servidor todavía no conoce esta función. Vuelve a intentarlo más tarde." : "Tu servidor es de una versión anterior y no conoce esta función. Actualízalo.", status);
     }
     throw new ApiError(typeof detail === "string" ? detail : `El backend respondió con un error (${status}).`, status);
   }
@@ -550,7 +588,7 @@ export async function streamChat(
   /** Another selection of the page, for the tutor to look at with this question. */
   image?: Blob,
 ): Promise<{ answer: string; cost_usd: number; usage: UsageSummary }> {
-  if (!config.url || !config.token) throw new Error("Falta conectar el servidor: pon su dirección y el token en Configuración → Servidor.");
+  requireServer(config);
   if (!navigator.onLine) throw new Error("Sin conexión: el chat necesita internet.");
   const body = new FormData();
   body.append("message", message);
@@ -568,6 +606,7 @@ export async function streamChat(
   }
   if (!response.ok || !response.body) {
     const detail = await response.json().then((b) => b.detail, () => null);
+    if (response.status === 401) closed(config);
     throw new Error(typeof detail === "string" ? detail : `El backend respondió con un error (${response.status}).`);
   }
   const reader = response.body.getReader();
@@ -581,7 +620,10 @@ export async function streamChat(
     for (const item of parsed.events) {
       if (item.event === "delta") onText((answer += item.data.text));
       else if (item.event === "error") throw new Error(item.data.detail);
-      else return { answer, ...item.data };
+      else {
+        noteCredits(item.data.usage?.credits);
+        return { answer, ...item.data };
+      }
     }
     if (done) throw new Error("La respuesta se interrumpió antes de terminar. Pregunta de nuevo.");
   }

@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import { usePrice } from "../account/credits";
+import { Price } from "../account/Price";
 
 /**
  * Start a round of practice for one subject (SPEC 6.6). Writing the exercises
@@ -19,6 +21,7 @@ export function PracticeDialog({ subjectName, pending, onStart, onClose }: {
   const [exam, setExam] = useState(fromNotes);
   const [requestId] = useState(() => crypto.randomUUID().replaceAll("-", ""));
   const [busy, setBusy] = useState(false);
+  const price = usePrice("practice");
   const [error, setError] = useState("");
 
   useEffect(() => dialog.current?.showModal(), []);
@@ -54,9 +57,9 @@ export function PracticeDialog({ subjectName, pending, onStart, onClose }: {
           <input type="checkbox" checked={exam} disabled={busy} onChange={(e) => setExam(e.target.checked)} />
           Modo examen: sin ayudas hasta entregar cada ejercicio
         </label>
-        <p className="muted">Escribirlos cuesta unos centavos, como una revisión, y tarda unos segundos.</p>
+        <p className="muted">{price ? "Tarda unos segundos. Revisar cada ejercicio se cobra aparte, como siempre." : "Escribirlos cuesta unos centavos, como una revisión, y tarda unos segundos."}</p>
         {error && <p className="bad" role="alert">{error}</p>}
-        <button type="submit" className="primary" disabled={busy}>{busy ? "Escribiendo los ejercicios…" : "Empezar"}</button>
+        <button type="submit" className="primary" disabled={busy}>{busy ? "Escribiendo los ejercicios…" : <>Empezar<Price of="practice" /></>}</button>
         <button type="button" className="quiet" disabled={busy} onClick={onClose}>Cancelar</button>
       </form>
     </dialog>

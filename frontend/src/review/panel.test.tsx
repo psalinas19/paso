@@ -29,7 +29,7 @@ const review: Review = {
 
 const actions = {
   onCorrect: async () => {}, onHint: async () => {}, onExplain: async () => {}, onSolve: async () => {}, onChat: async () => {},
-  onSaveError: async () => {}, onChangeError: async () => {}, onRemoveError: async () => {},
+  onSaveError: async () => {}, onChangeError: async () => {}, onRemoveError: async () => {}, onReport: async () => 0,
 };
 const text = (r: Review, withActions = true) =>
   renderToStaticMarkup(<Result review={r} actions={withActions ? actions : undefined} />).replace(/<[^>]+>/g, " ");

@@ -2,8 +2,10 @@
 import type { BackupState } from "../review/api";
 
 /** The line under the library's title: are my notes anywhere but this iPad? */
-export function describeNotebookBackup(configured: boolean, pending: number): { tone: "ok" | "warn"; text: string } {
-  if (!configured) {
+export function describeNotebookBackup(server: "on" | "off" | "account" | "closed", pending: number): { tone: "ok" | "warn"; text: string } {
+  if (server === "closed") return { tone: "warn", text: "Tu sesión se cerró. Tus notas siguen aquí, pero sin copia nueva: vuelve a entrar en Configuración → Mi cuenta." };
+  if (server === "account") return { tone: "warn", text: "Tus notas están solo en este equipo. Entra en Configuración → Mi cuenta para que se respalden solas." };
+  if (server === "off") {
     return { tone: "warn", text: "Tus notas están solo en este iPad. Conecta tu servidor en Configuración para que se respalden solas." };
   }
   if (!pending) return { tone: "ok", text: "Todos tus cuadernos tienen copia en el servidor." };

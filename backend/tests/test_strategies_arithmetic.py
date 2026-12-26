@@ -75,3 +75,12 @@ def test_anything_with_an_unknown_is_left_to_the_other_strategies(general):
     assert verdicts["s2"].method_used != "arithmetic"
     assert verdicts["s3"].method_used == "given"
     assert_no_false_errors(result, "s1", "s2", "s3")
+
+
+def test_a_verdict_is_written_as_a_sentence():
+    from app.verification.strategies.base import sentence
+
+    assert sentence("la diferencia es -4") == "La diferencia es -4."
+    for formula in ("x = 4 no cumple.", "dy/dx no coincide.", "sin(x) cambia.", "dy = 2 no."):
+        assert sentence(formula) == formula
+    assert sentence("") == ""

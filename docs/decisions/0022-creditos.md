@@ -1,7 +1,7 @@
 # ADR 0022 — Créditos
 
 **Fecha:** 2026-12-26
-**Estado:** aceptado y construido en el backend (entrega 6b del [plan](../plan-fase6-cuentas-y-creditos.md)). Probado con el modelo simulado. **Sin pantalla todavía** (6c) y con **precios provisionales**.
+**Estado:** aceptado y construido en el backend (entrega 6b del [plan](../plan-fase6-cuentas-y-creditos.md)). Probado con el modelo simulado. La pantalla llegó con la 6c ([ADR 0023](0023-la-app-con-cuentas.md)). Los **precios son provisionales**.
 
 En un servidor con cuentas, quien usa la IA no es quien la paga. Hace falta que cada persona tenga un saldo, que sepa cuánto cuesta cada cosa antes de tocarla y que un fallo nuestro no se le cobre. Un servidor personal no tiene créditos: nada cambia.
 
@@ -43,4 +43,4 @@ Son enteros, uno por acción, en `app/credits.py`. **Son provisionales**: salen 
 
 - El candado vale para **un solo proceso**, que es como corre hoy el servidor. Con varios, mirar y apartar tendría que ser un paso de la base de datos.
 - Si el modelo responde y luego fallamos nosotros, el costo real no queda en el registro de gasto. Es así desde antes de los créditos.
-- La API todavía manda el costo en dólares y el límite del servidor en cada respuesta. Hay que quitarlos para los estudiantes en la 6c, junto con la pantalla que los muestra.
+- Con cuentas, la API manda los costos en dólares en cero (6c): los campos siguen porque el servidor personal los usa.

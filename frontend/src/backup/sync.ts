@@ -4,14 +4,15 @@
 // copy it now holds; it is "behind" when the server's revision is newer than
 // the one this device last agreed on.
 import Dexie from "dexie";
+import { own } from "../account/space";
 import { db, loadPages, type Notebook } from "../db";
 import { collectNotebook, picturesOf, readCopy, type NotebookExport } from "../export/notebook";
 import { ApiError, getAsset, getNotebook, putAsset, putNotebook, type BackendConfig, type NotebookCard } from "../review/api";
 import { announce } from "./live";
 import { baseOf, difference, matches, merge, type Copy } from "./merge";
 
-const PENDING = "paso:backup-pending";
-const SYNCED = "paso:backup-synced";
+const PENDING = own("backup-pending");
+const SYNCED = own("backup-synced");
 /** Fired on `window` whenever the backup state changes, so the library can show it. */
 export const BACKUP_EVENT = "paso:backup";
 /** Ink reaches IndexedDB a moment after the pen lifts; a notebook this fresh waits for the next round. */
@@ -163,7 +164,13 @@ async function pull(config: BackendConfig, notebookId: string): Promise<void> {
 /** Notebooks whose copy on the server is missing or behind. Archived ones are never among them. */
 export async function pendingNotebooks(): Promise<Notebook[]> {
   const pending = read(PENDING), synced = read(SYNCED);
-  return (await db.notebooks.toArray()).filter((n) => !n.evicted && (n.id in pending || !(n.id in synced)));
+  const found: Notebook[] = [];
+  for (const n of await db.notebooks.toArray()) {
+    if (n.evicted) continue;
+    // One never written on has nothing worth keeping yet, and neither does the example.
+    if (n.id in pending || (!(n.id in synced) && !n.example && (await hasInk(n.id)))) found.push(n);
+  }
+  return found;
 }
 
 /**
@@ -176,8 +183,6 @@ export async function uploadPending(config: BackendConfig, now = Date.now()): Pr
   let uploaded = 0, error = "";
   for (const notebook of await pendingNotebooks()) {
     if (now - (pending[notebook.id] ?? 0) < SETTLE_MS) continue;
-    // A notebook that was never written on has nothing worth a request yet.
-    if (!(notebook.id in pending) && !(await hasInk(notebook.id))) continue;
     try {
       await uploadNotebook(config, notebook.id);
       uploaded += 1;
@@ -209,7 +214,7 @@ export function forget(notebookId: string) {
   }
 }
 
-const IGNORED = "paso:sync-ignored";
+const IGNORED = own("sync-ignored");
 
 /** Notebooks of the server this device does not want: deleted here, or there from before it kept up with other devices. */
 export const ignored = (): string[] | null => {

@@ -74,6 +74,8 @@ class Settings(BaseSettings):
     #: provisional ones, as JSON: {"check": 6, "chat": 2}.
     monthly_credits: int = Field(default=100, ge=0)
     daily_credits: int = Field(default=200, ge=0)
+    #: The most one person gets back in a month by saying a review is wrong.
+    refund_credits: int = Field(default=40, ge=0)
     credit_prices: dict[str, int] = {}
     data_dir: Path = DATA_DIR
     #: Empty = SQLite file inside data_dir.

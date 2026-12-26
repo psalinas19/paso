@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Price } from "../account/Price";
 import type { Review } from "../db";
 import type { Mark } from "./marks";
 import { summarise } from "./merge";
@@ -92,7 +93,7 @@ export function MarkCard({ open, review, pinned, bounds, onPin, onHint, onOpenRe
       {error && <p className="bad" role="alert">{error}</p>}
       <div className="row">
         {step && !stale && !review.hint && verdict?.status !== "correct" && (
-          <button type="button" className="primary" disabled={busy} onClick={ask}>{busy ? "Pensando…" : "Pedir pista"}</button>
+          <button type="button" className="primary" disabled={busy} onClick={ask}>{busy ? "Pensando…" : <>Pedir pista<Price of="hint" /></>}</button>
         )}
         <button type="button" onClick={onOpenReview}>Ver revisión completa</button>
       </div>

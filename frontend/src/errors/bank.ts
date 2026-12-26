@@ -2,6 +2,7 @@
 // counts; `db.errors` mirrors it so the bank can be read without a connection.
 // Every change goes to the backend first and only then to the mirror, so the
 // two cannot drift: with no connection the change fails and says so.
+import { own } from "../account/space";
 import { db, type Review } from "../db";
 import { deleteError, getErrors, getTaxonomy, patchError, postError, type BackendConfig, type BankError, type Taxonomy } from "../review/api";
 
@@ -50,7 +51,7 @@ export async function followReview(checkId: string, errors: BankError[] | undefi
   });
 }
 
-const TAXONOMY = "paso:taxonomy";
+const TAXONOMY = own("taxonomy");
 
 /** The subjects' topics and error types as last fetched; empty before the first fetch. */
 export function cachedTaxonomy(): Taxonomy[] {

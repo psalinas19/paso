@@ -18,8 +18,10 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import logging
 import re
 import secrets
+import shutil
 import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -29,8 +31,11 @@ from sqlmodel import Session, func, select
 
 from app import credits
 from app.config import Settings, get_settings
-from app.db import AuthSession, LoginCode, UsageLog, User, make_engine, month_spend
-from app.ownership import OwnedSession
+from app.db import AuthSession, Check, LoginCode, Report, UsageLog, User, make_engine, month_spend
+from app.ownership import GONE, Owned, OwnedSession, folder_for
+from app.search import drop_index
+
+log = logging.getLogger("write.accounts")
 
 CODE_MINUTES = 10
 CODE_ATTEMPTS = 5
@@ -90,14 +95,13 @@ def issue_code(
     if user is None or user.blocked:
         return None
     db.execute(delete(LoginCode).where(LoginCode.created_at < now - timedelta(days=1)))
-    made = [
-        _aware(at)
-        for at in db.exec(select(LoginCode.created_at).where(LoginCode.user_id == user.id)).all()
-    ]
+    rows = db.exec(select(LoginCode).where(LoginCode.user_id == user.id)).all()
+    made = [_aware(row.created_at) for row in rows]
     if limited and (
         len(made) >= CODES_PER_DAY
         or sum(at > now - timedelta(hours=1) for at in made) >= CODES_PER_HOUR
-        or any(at > now - CODE_EVERY for at in made)
+        # One still good is on its way. Used already, whoever asks went out and is coming back.
+        or any(_aware(row.created_at) > now - CODE_EVERY for row in rows if not row.used)
     ):
         db.commit()
         return None
@@ -195,6 +199,27 @@ def sign_out(db: Session, user_id: str, session_id: str | None = None) -> int:
     return closed
 
 
+def delete_account(db: Session, user: User, data_dir: Path) -> None:
+    """Every row and every file of an account. The backups still hold it until they expire."""
+    who = user.id
+    # Overwrite what is deleted: SQLite only marks it as free space.
+    db.connection().exec_driver_sql("PRAGMA secure_delete = ON")
+    # What it cost stays, without saying whose it was: the month's limit counts it.
+    db.execute(update(UsageLog).where(UsageLog.owner_id == who).values(owner_id=GONE))
+    drop_index(db, who)
+    for table in Owned.__subclasses__():
+        db.execute(delete(table).where(table.owner_id == who))
+    for table in (LoginCode, AuthSession):
+        db.execute(delete(table).where(table.user_id == who))
+    db.delete(user)
+    db.commit()
+    for kind in ("images", "notebooks", "assets"):
+        folder = folder_for(data_dir / kind, who)
+        shutil.rmtree(folder, ignore_errors=True)
+        if folder.exists():
+            log.error("some files of a deleted account are still in %s", folder)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="python -m app.accounts", description="Cuentas de Write: quién puede entrar."
@@ -207,6 +232,7 @@ def main(argv: list[str] | None = None) -> int:
         ("signout", "cierra la sesión en todos sus dispositivos"),
         ("block", "le quita el acceso; no borra nada"),
         ("unblock", "se lo devuelve"),
+        ("delete", "BORRA la cuenta con todo lo suyo; no se puede deshacer"),
     ):
         commands.add_parser(name, help=what).add_argument("email")
     giving = commands.add_parser("give", help="le da créditos que no vencen")
@@ -216,6 +242,7 @@ def main(argv: list[str] | None = None) -> int:
     planning = commands.add_parser("plan", help="cuántos créditos recibe cada mes")
     planning.add_argument("email")
     planning.add_argument("amount", help="un número, o «normal» para lo que recibe todo el mundo")
+    commands.add_parser("reports", help="revisiones que sus dueños dicen que están mal")
     commands.add_parser("usage", help="lo que cuesta de verdad cada acción y cada persona")
     args = parser.parse_args(argv)
     settings = get_settings()
@@ -272,9 +299,25 @@ def _usage(db: Session, settings: Settings) -> None:
         print(f"{user.email}  ·  le quedan {left.total}  ·  costó {spent:.2f} USD")
 
 
+def _reports(db: Session) -> None:
+    rows = db.exec(
+        select(Report, Check)
+        .join(Check, Check.id == Report.check_id)
+        .order_by(Report.created_at.desc())
+    ).all()
+    for report, check in rows:
+        # Without permission it counts, and that is all that is said of it.
+        what = f"{check.id[:8]}  {report.note}".rstrip() if report.share else "(sin permiso)"
+        print(f"{report.created_at:%Y-%m-%d}  {check.subject:<10}  {what}")
+    print(f"{len(rows)} en total. Para convertir una en caso: python -m app.case new <revisión>")
+
+
 def _run(db: Session, args: argparse.Namespace, settings: Settings) -> int:
     if args.command == "usage":
         _usage(db, settings)
+        return 0
+    if args.command == "reports":
+        _reports(db)
         return 0
     if args.command == "invite":
         for email in [clean_email(e) for e in args.email]:
@@ -299,6 +342,11 @@ def _run(db: Session, args: argparse.Namespace, settings: Settings) -> int:
         if code is None:
             raise AccountError("Esa cuenta está bloqueada.")
         print(f"Código: {code}  (vence en {CODE_MINUTES} minutos)")
+    elif args.command == "delete":
+        if input(f"Escribe {user.email} para borrarla: ").strip().lower() != user.email:
+            raise AccountError("No se borró nada.")
+        delete_account(db, user, settings.data_dir)
+        print("Borrada. Los respaldos conservan una copia hasta que venzan.")
     elif args.command in ("give", "plan"):
         with OwnedSession(db.get_bind(), user.id) as own:
             if args.command == "give":

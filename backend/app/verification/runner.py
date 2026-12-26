@@ -81,6 +81,8 @@ def _apply_error_propagation(steps: list[Step], verdicts: dict[str, StepVerifica
     # step id -> id of the step where the mistake was actually made.
     # An erroneous step is its own culprit, so taint flows down the chain.
     tainted: dict[str, str] = {}
+    # Counted as the panel does: the student never sees an id.
+    number = {step.id: i for i, step in enumerate(steps, 1)}
 
     for step in steps:
         verdict = verdicts.get(step.id)
@@ -99,7 +101,8 @@ def _apply_error_propagation(steps: list[Step], verdicts: dict[str, StepVerifica
         if verdict.status is VerificationStatus.CORRECT:
             verdict.depends_on_error = culprit
             verdict.detail = (
-                f"{verdict.detail} Es consistente con el paso {culprit}, que tiene un error."
+                f"{verdict.detail} Es consistente con el paso {number[culprit]}, "
+                "que tiene un error."
             ).strip()
 
 

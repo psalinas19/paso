@@ -24,12 +24,12 @@ from pathlib import Path, PureWindowsPath
 import yaml
 from rich.console import Console
 from rich.table import Table
-from sqlmodel import Session, col, select
+from sqlmodel import Session, col, or_, select
 
 from app.backup import DATABASE, BackupError, unpack
 from app.cli_common import STATUS_MARK
 from app.config import EVAL_CASES_DIR, get_settings
-from app.db import Check, ErrorEntry, current_steps, make_engine, migrate
+from app.db import Check, ErrorEntry, Report, current_steps, make_engine, migrate
 from app.evaluation.cases import DRAFT_NAME, IMAGE_NAMES, CaseMeta, pending_cases
 from app.evaluation.drafting import (
     FILL_IN,
@@ -39,6 +39,7 @@ from app.evaluation.drafting import (
     write_draft,
     write_review_page,
 )
+from app.ownership import OWNER, folder_for
 from app.schemas import RecognitionResult, Step, VerificationResult, VerificationStatus
 from app.subjects.loader import SubjectNotFoundError, load_subject
 
@@ -84,8 +85,14 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _usable():
+    """My own reviews, and those of an account whose owner said they may be used."""
+    shared = select(Report.check_id).where(Report.share == True)  # noqa: E712
+    return select(Check).where(or_(Check.owner_id == OWNER, col(Check.id).in_(shared)))
+
+
 def _find(db: Session, prefix: str) -> Check:
-    matches = db.exec(select(Check).where(col(Check.id).startswith(prefix.lower()))).all()
+    matches = db.exec(_usable().where(col(Check.id).startswith(prefix.lower()))).all()
     if not matches:
         raise DraftError(f"No hay ninguna revisión cuyo id empiece con '{prefix}'.")
     if len(matches) > 1:
@@ -94,7 +101,7 @@ def _find(db: Session, prefix: str) -> Check:
 
 
 def cmd_list(console: Console, db: Session) -> int:
-    checks = db.exec(select(Check).order_by(col(Check.created_at).desc())).all()
+    checks = db.exec(_usable().order_by(col(Check.created_at).desc())).all()
     if not checks:
         console.print("[yellow]Todavía no hay revisiones guardadas.[/yellow]")
         return 1
@@ -158,7 +165,7 @@ def _write(
     # only the file's name still means something.
     image = Path(check.image_path)
     if not image.is_file():
-        image = images / PureWindowsPath(check.image_path).name
+        image = folder_for(images, check.owner_id) / PureWindowsPath(check.image_path).name
     saved = db.exec(select(ErrorEntry).where(ErrorEntry.check_id == check.id)).all()
     recognition = RecognitionResult.model_validate_json(check.steps_json)
     notes = (
@@ -187,7 +194,7 @@ def cmd_drafts(
     """One draft per review not in the bank yet, and a page to read them on."""
     cases_dir.mkdir(parents=True, exist_ok=True)
     existing = [p.read_text(encoding="utf-8") for p in cases_dir.glob("*/meta.yaml")]
-    checks = db.exec(select(Check).order_by(col(Check.created_at).desc())).all()
+    checks = db.exec(_usable().order_by(col(Check.created_at).desc())).all()
     made = 0
     for check in checks:
         if made >= args.limit:

@@ -1,6 +1,6 @@
 # Plan de la Fase 6: cuentas y créditos
 
-**Fecha:** 2026-12-26 · **Estado:** aprobado el 2026-12-26. **6a** ([ADR 0021](decisions/0021-cuentas.md)) y **6b** ([ADR 0022](decisions/0022-creditos.md)) construidas; 6c y 6d pendientes.
+**Fecha:** 2026-12-26 · **Estado:** aprobado el 2026-12-26. **6a** ([ADR 0021](decisions/0021-cuentas.md)), **6b** ([ADR 0022](decisions/0022-creditos.md)) y **6c** ([ADR 0023](decisions/0023-la-app-con-cuentas.md)) construidas; falta la 6d.
 
 **Meta:** que unos 10 estudiantes usen Write, cada uno con sus cuadernos y su saldo de IA, sin ver nada de los demás y sin que el gasto se salga de control. Es una prueba por invitación y gratuita: **cobrar y la App Store son fases posteriores**.
 

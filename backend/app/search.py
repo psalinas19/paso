@@ -79,6 +79,19 @@ def reindex(db: Session, check: Check) -> None:
         )
 
 
+def drop_index(db: Session, owner: str) -> None:
+    """Take out of the index everything one person wrote. Call before deleting their reviews."""
+    db.connection().execute(
+        text(
+            "DELETE FROM search_index WHERE check_id IN "
+            '(SELECT id FROM "check" WHERE owner_id = :owner)'
+        ),
+        {"owner": owner},
+    )
+    # Otherwise the words stay in the file until the index happens to merge.
+    db.connection().execute(text("INSERT INTO search_index (search_index) VALUES ('optimize')"))
+
+
 def index_if_empty(engine: Engine) -> None:
     """Index the reviews made before the index existed. Cheap when there is nothing to do."""
     with Session(engine) as db:

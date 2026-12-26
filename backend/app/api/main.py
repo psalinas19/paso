@@ -60,6 +60,7 @@ from app.db import (
     ChatMessage,
     Check,
     Exercise,
+    Report,
     UsageLog,
     current_steps,
     dump_steps,
@@ -164,6 +165,8 @@ class CheckResponse(BaseModel):
     solution: Solution | None = None
     #: The steps of this review the student saved in the error bank.
     errors: list[ErrorOut] = []
+    #: The student said this review is wrong (servers with accounts).
+    reported: bool = False
     #: The practice exercise this review attempts, and what the attempt did to
     #: the streak of the mistake it targets (only on the call that scored it).
     exercise: ExerciseOut | None = None
@@ -302,10 +305,15 @@ def create_app(
     Me = Annotated[str, Depends(owner)]
     auth = [Depends(owner)]
 
+    def seen(usd: float) -> float:
+        """Money as shown to whoever asks. An account pays in credits: what a call
+        costs whoever runs the server is not its business."""
+        return 0.0 if purse else round(usd, 4)
+
     def summary(db: Session) -> UsageSummary:
         return UsageSummary(
-            month_spend_usd=round(month_spend(db), 4),
-            budget_usd=settings.monthly_budget_usd,
+            month_spend_usd=seen(month_spend(db)),
+            budget_usd=seen(settings.monthly_budget_usd),
             checks_this_month=db.exec(
                 select(func.count()).select_from(Check).where(Check.created_at >= month_start())
             ).one(),
@@ -455,9 +463,10 @@ def create_app(
             ),
             solution=Solution.model_validate_json(row.solution_json) if row.solution_json else None,
             errors=entries_of(db, row.id),
+            reported=bool(purse and db.get(Report, row.id)),
             exercise=exercise_of(db, row),
             progress=progress,
-            cost_usd=round(cost, 4),
+            cost_usd=seen(cost),
             model_seconds=round(model_ms / 1000, 2),
             verify_seconds=round(verify_seconds, 2),
             usage=summary(db),
@@ -624,7 +633,7 @@ def create_app(
                 )
             cost = charged(recognition.usage)
             db.commit()
-            return PlotResponse(**found, cost_usd=round(cost, 4), usage=summary(db))
+            return PlotResponse(**found, cost_usd=seen(cost), usage=summary(db))
 
     @app.get("/api/notebooks/{notebook_id}/checks", dependencies=auth)
     def notebook_checks(db: Db, notebook_id: str) -> NotebookChecks:
@@ -970,7 +979,7 @@ def create_app(
                 later.commit()
                 yield sse(
                     "done",
-                    {"cost_usd": round(cost, 4), "usage": summary(later).model_dump()},
+                    {"cost_usd": seen(cost), "usage": summary(later).model_dump()},
                 )
 
         return StreamingResponse(
@@ -991,18 +1000,20 @@ def create_app(
         Core(
             model=model,
             paying=paying,
+            seen=seen,
             summary=summary,
             verifier_for=verifier_for,
             one_at_a_time=one_at_a_time,
         ),
     )
     if purse:
-        add_credit_routes(app, Db, purse)
+        add_credit_routes(app, Db, purse, paid)
         add_account_routes(
             app,
             Annotated[AuthSession, Depends(require_session)],
             engine,
             mailer or smtp_mailer(settings),
+            settings.data_dir,
         )
     return app
 

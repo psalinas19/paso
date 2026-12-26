@@ -49,6 +49,20 @@ FAILURES_PER_DAY = 20
 #: No call lasts this long. A hold still here belongs to one that died.
 HOLD_LIFE = timedelta(minutes=30)
 MAX_GIFT = 100_000
+MONTHS = [
+    "enero",
+    "febrero",
+    "marzo",
+    "abril",
+    "mayo",
+    "junio",
+    "julio",
+    "agosto",
+    "septiembre",
+    "octubre",
+    "noviembre",
+    "diciembre",
+]
 
 
 class NotEnough(RuntimeError):
@@ -71,6 +85,11 @@ def next_month(now: datetime) -> datetime:
     here = now.astimezone(LOCAL)
     year, month = (here.year + 1, 1) if here.month == 12 else (here.year, here.month + 1)
     return datetime(year, month, 1, tzinfo=LOCAL)
+
+
+def month_start(now: datetime) -> datetime:
+    here = now.astimezone(LOCAL).replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    return here.astimezone(UTC)
 
 
 def day_start(now: datetime) -> datetime:
@@ -223,8 +242,11 @@ class Purse:
             db.commit()
             left = balance(db, self.settings, now)
             if left.total < price:
+                more = next_month(now)
+                renewed = f" Se renuevan el 1 de {MONTHS[more.month - 1]}."
                 raise NotEnough(
                     f"No te alcanzan los créditos: esto cuesta {price} y te quedan {left.total}."
+                    + (renewed if allowance_of(db, self.settings) else "")
                 )
             limit = self.settings.daily_credits
             if spent_today(db, now) + price > limit:
@@ -271,3 +293,46 @@ class Purse:
         with OwnedSession(self.engine, owner) as db:
             _close(db, key, "failed" if failed else "unused", amount=0)
             db.commit()
+
+    def refund(self, db: Session, check_id: str, now: datetime | None = None) -> int:
+        """Give back what a review cost, helps included, and commit. The student
+        says it is wrong and is believed, so there is a limit per month. Once per
+        review. Returns how many credits went back."""
+        now = now or datetime.now(UTC)
+        with self._taking:
+            key = f"refund:{check_id}"
+            _open_month(db, self.settings, now)
+            back = 0
+            if db.exec(select(CreditEntry.id).where(CreditEntry.key == key)).first() is None:
+                spent = dict(
+                    db.exec(
+                        select(CreditEntry.bucket == "", -func.sum(CreditEntry.amount))
+                        .where(CreditEntry.ref == check_id, CreditEntry.kind == "spent")
+                        .group_by(CreditEntry.bucket == "")
+                    ).all()
+                )
+                already = db.exec(
+                    select(func.coalesce(func.sum(CreditEntry.amount), 0)).where(
+                        CreditEntry.kind == "refund",
+                        CreditEntry.created_at >= month_start(now),
+                    )
+                ).one()
+                room = max(0, self.settings.refund_credits - already)
+                kept = min(spent.get(True, 0), room)
+                # Those of a month that is over would be worth nothing: into this one.
+                month = min(spent.get(False, 0), room - kept)
+                for bucket, amount in (("", kept), (month_of(now), month)):
+                    if amount:
+                        db.add(
+                            CreditEntry(
+                                kind="refund",
+                                bucket=bucket,
+                                amount=amount,
+                                ref=check_id,
+                                key=key,
+                                created_at=now,
+                            )
+                        )
+                back = kept + month
+            db.commit()
+            return back

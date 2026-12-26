@@ -1,5 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { registerSW } from "virtual:pwa-register";
+import { ACCOUNTS_URL } from "./account/server";
+import { refreshCredits } from "./account/credits";
+import { own, session, setWelcomed, welcomed } from "./account/space";
+import { Welcome } from "./account/Welcome";
 import { CanvasView } from "./canvas/CanvasView";
 import { Tabs } from "./canvas/Tabs";
 import * as workspace from "./canvas/workspace";
@@ -8,24 +12,42 @@ import { startSync } from "./backup/engine";
 import { db, ensureFirstPage } from "./db";
 import { ErrorsView } from "./errors/ErrorsView";
 import { sweepPictures } from "./library/actions";
+import { openExample, wantsExample } from "./library/example";
 import { Library } from "./library/Library";
 import { MapView } from "./map/MapView";
 import { SearchView } from "./search/SearchView";
 import { isNative } from "./native/pencil";
 import { loadConfig } from "./review/api";
-import { Settings } from "./settings/Settings";
+import { Settings, type Section } from "./settings/Settings";
 
-const LAST_NOTEBOOK = "paso:last-notebook"; // what was kept before there were tabs
+const LAST_NOTEBOOK = own("last-notebook"); // what was kept before there were tabs
 
 type Screen = "starting" | "notebooks" | "library" | "errors" | "search" | "map";
 
+/** Whether this copy of the app is for people with accounts: it greets them, and shows them how it works. */
+const forStudents = !!ACCOUNTS_URL || !!session;
+
+/** Someone new is greeted first. Whoever has a server of their own never was new here. */
 export function App() {
+  const [greet, setGreet] = useState(() => !!ACCOUNTS_URL && !session && !loadConfig().url && !welcomed());
+  if (!greet) return <Notes />;
+  return (
+    <Welcome
+      onSkip={() => {
+        setWelcomed();
+        setGreet(false);
+      }}
+    />
+  );
+}
+
+function Notes() {
   const [screen, setScreen] = useState<Screen>("starting");
   const [open, setOpen] = useState(workspace.EMPTY);
   const [busy, setBusy] = useState("");
   // The page the map opens on, when it is reached from one.
   const [mapped, setMapped] = useState<string | undefined>(undefined);
-  const [settings, setSettings] = useState(false);
+  const [settings, setSettings] = useState<Section | null>(null);
   const [error, setError] = useState("");
   const [offlineReady, setOfflineReady] = useState(false);
 
@@ -52,8 +74,17 @@ export function App() {
 
   useEffect(() => {
     // Open straight onto what was open: writing should be one tap away.
-    ensureFirstPage()
-      .then(async (first) => {
+    db.notebooks.count()
+      .then(async (before) => {
+        const first = await ensureFirstPage();
+        if (!before && first && forStudents && wantsExample()) {
+          // The very first time: the example, open on its review, with their own notebook in the next tab.
+          const shown = await openExample();
+          if (shown) {
+            setOpen(workspace.open(workspace.open(workspace.EMPTY, first.notebook_id), shown.id, shown.pageId, shown.reviewId));
+            return setScreen("notebooks");
+          }
+        }
         await sweepPictures().catch(() => {}); // tidying: it must not keep the app from opening
         const here = new Set((await db.notebooks.toArray()).filter((n) => !n.evicted).map((n) => n.id));
         let saved = workspace.only(workspace.restore(), here);
@@ -67,6 +98,7 @@ export function App() {
     void navigator.storage?.persist?.();
     // The native app carries its files inside: no service worker, and nothing to announce.
     if (!isNative) registerSW({ immediate: true, onOfflineReady: () => setOfflineReady(true) });
+    if (session?.token) void refreshCredits(loadConfig()).catch(() => {}); // the prices kept from last time will do
     // The server and the other devices follow in the background. Free and silent.
     return startSync();
   }, []);
@@ -81,6 +113,18 @@ export function App() {
     setOpen((now) => workspace.only(now, here));
   };
   const back = () => setScreen("library");
+  /** From the example to a page of one's own. */
+  const startOwn = async () => {
+    const mine = (await db.notebooks.toArray()).filter((n) => !n.example && !n.evicted).sort((a, b) => a.position - b.position)[0];
+    if (mine) await openAt(mine.id);
+    else back();
+  };
+  const showExample = async () => {
+    setSettings(null);
+    const shown = await openExample();
+    if (shown) await openAt(shown.id, shown.pageId, shown.reviewId);
+    else setError("Crea primero una materia: ahí se guarda el ejemplo.");
+  };
   const wasLibrary = useRef(false);
   useEffect(() => {
     if (wasLibrary.current && screen === "notebooks") void forgetMissing();
@@ -125,7 +169,9 @@ export function App() {
                 onError={setError}
                 onPlace={(pageId) => setOpen((now) => workspace.remember(now, pane.key, pageId))}
                 onLibrary={back}
-                onSettings={() => setSettings(true)}
+                onSettings={(section) => setSettings(section ?? "writing")}
+                onStartOwn={() => void startOwn()}
+                tips={forStudents}
                 onMap={(pageId: string) => {
                   setMapped(pageId);
                   setScreen("map");
@@ -146,14 +192,14 @@ export function App() {
             setMapped(undefined);
             setScreen("map");
           }}
-          onSettings={() => setSettings(true)}
+          onSettings={() => setSettings("writing")}
           onError={setError}
         />
       )}
       {screen === "search" && <SearchView onBack={back} onOpen={(...to) => void openAt(...to)} />}
       {screen === "errors" && <ErrorsView onBack={back} onOpen={(...to) => void openAt(...to)} />}
       {screen === "map" && <MapView focus={mapped} onBack={back} onOpen={(...to) => void openAt(...to)} />}
-      {settings && <Settings onClose={() => setSettings(false)} />}
+      {settings && <Settings start={settings} onExample={() => void showExample()} onClose={() => setSettings(null)} />}
       {busy && <div className="banner" role="status">{busy}</div>}
       {error && (
         <div className="banner banner-error" role="alert" onClick={() => setError("")}>

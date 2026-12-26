@@ -5,18 +5,18 @@
 
 from datetime import UTC, date, datetime
 
-from fastapi import FastAPI
-from pydantic import BaseModel
+from fastapi import FastAPI, HTTPException
+from pydantic import BaseModel, Field
 from sqlmodel import func, select
 
 from app import credits
-from app.db import CreditEntry
+from app.db import Check, CreditEntry, Report
 
 MAX_MOVEMENTS = 100
 
 
 class Movement(BaseModel):
-    #: monthly, gift, adjust or spent.
+    #: monthly, gift, adjust, refund or spent.
     kind: str
     amount: int
     #: What it was spent on: a key of `prices`.
@@ -38,7 +38,32 @@ class Credits(BaseModel):
     movements: list[Movement]
 
 
-def add_credit_routes(app: FastAPI, Db, purse: credits.Purse) -> None:
+class ReportIn(BaseModel):
+    note: str = Field(default="", max_length=500)
+    #: May the exercise be used to improve Write?
+    share: bool = False
+
+
+class Reported(BaseModel):
+    #: Credits given back by this call, and what is left now.
+    refunded: int
+    credits: int
+
+
+def add_credit_routes(app: FastAPI, Db, purse: credits.Purse, alone: list) -> None:
+    """`alone`: create_app()'s dependencies for one request at a time per review."""
+
+    @app.post("/api/checks/{check_id}/report", dependencies=alone)
+    def report(db: Db, check_id: str, body: ReportIn) -> Reported:
+        """ "This review is wrong": gives back what it cost, once, within a monthly limit."""
+        if db.get(Check, check_id) is None:
+            raise HTTPException(404, "No existe esa revisión en el backend.")
+        row = db.get(Report, check_id) or Report(check_id=check_id)
+        row.note, row.share = body.note.strip(), body.share
+        db.add(row)
+        refunded = purse.refund(db, check_id)
+        return Reported(refunded=refunded, credits=credits.balance(db, purse.settings).total)
+
     @app.get("/api/credits")
     def read_credits(db: Db) -> Credits:
         now = datetime.now(UTC)

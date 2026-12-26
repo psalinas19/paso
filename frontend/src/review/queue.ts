@@ -36,6 +36,7 @@ export function toReview(result: CheckResponse, selection: Selection, seconds?: 
     timing: timingOf(result, seconds),
     month_spend_usd: result.usage.month_spend_usd,
     budget_usd: result.usage.budget_usd,
+    ...(result.reported ? { reported: true } : {}),
   };
 }
 

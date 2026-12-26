@@ -1,5 +1,6 @@
 import { useLiveQuery } from "dexie-react-hooks";
 import { useState, type ReactNode } from "react";
+import { own } from "../account/space";
 import { archiveSemester, freeSemester, unarchiveSemester } from "../backup/archive";
 import { BackupLine } from "../backup/BackupLine";
 import { db, type Notebook, type Page, type Semester, type Subject } from "../db";
@@ -27,7 +28,7 @@ interface Props {
 }
 
 /** What the right side shows: every notebook, a subject, or an archived semester. The id tells which. */
-const ALL = "all", PLACE = "paso:shelf";
+const ALL = "all", PLACE = own("shelf");
 
 type Asking = { kind: "notebook" | "subject" | "import" } | { kind: "rename"; what: "semester" | "subject" | "notebook"; id: string; name: string };
 

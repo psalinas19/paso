@@ -21,6 +21,8 @@ from sqlmodel import Field, Session, SQLModel
 #: Whoever runs a personal server: the only person there, and the owner of
 #: everything written before there were accounts.
 OWNER = "owner"
+#: Whose the cost of a deleted account is: the month's limit still counts it.
+GONE = "gone"
 USER_ID = re.compile(r"^[0-9a-f]{32}$")
 
 

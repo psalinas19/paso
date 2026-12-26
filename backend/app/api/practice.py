@@ -113,6 +113,7 @@ class Core:
 
     model: Callable[[str | None], LLMProvider]
     paying: Paying
+    seen: Callable[[float], float]
     summary: Callable[[Session], UsageSummary]
     verifier_for: Callable[[SubjectConfig, list[float]], VerifyFn]
     one_at_a_time: Callable[[str], AbstractContextManager[None]]
@@ -355,6 +356,6 @@ def add_practice_routes(app: FastAPI, Db, auth: list, core: Core) -> None:
             exam=session.exam,
             created_at=created if created.tzinfo else created.replace(tzinfo=UTC),
             exercises=[describe(row, session) for row in rows],
-            cost_usd=round(cost, 4),
+            cost_usd=core.seen(cost),
             usage=core.summary(db),
         )

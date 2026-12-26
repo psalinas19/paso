@@ -7,6 +7,7 @@ See ADR 0003.
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 import sympy
@@ -55,6 +56,16 @@ def wrong(step: Step, method: str, detail: str) -> StepVerification:
     )
 
 
+def sentence(text: str) -> str:
+    """A detail as the student reads it: with its capital and its full stop.
+
+    A formula at the start keeps its letter: "x = 4 no cumple…" is not about X."""
+    text = text.strip()
+    if re.match(r"[a-záéíóúñ]{2,}(?!\s*[=+\-*/^<>(])\b", text):
+        text = text[0].upper() + text[1:]
+    return f"{text}." if text and (text[-1].isalnum() or text[-1] in ")]'") else text
+
+
 def from_judgement(step: Step, judgement: Judgement, context: str) -> StepVerification:
     """Map an Outcome onto the three states of SPEC 2.4.
 
@@ -63,10 +74,10 @@ def from_judgement(step: Step, judgement: Judgement, context: str) -> StepVerifi
     """
     if judgement.outcome is Outcome.EQUIVALENT:
         detail = judgement.detail or f"{context}: coincide."
-        return correct(step, judgement.method, detail)
+        return correct(step, judgement.method, sentence(detail))
     if judgement.outcome is Outcome.DIFFERENT:
         detail = judgement.detail or f"{context}: no coincide."
-        return wrong(step, judgement.method, f"No se sostiene. {detail}")
+        return wrong(step, judgement.method, f"No se sostiene. {sentence(detail)}")
     return unverifiable(
         step,
         judgement.method,

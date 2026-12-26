@@ -186,6 +186,19 @@ class CreditEntry(Owned, table=True):
     created_at: datetime = Field(default_factory=_now, index=True)
 
 
+class Report(Owned, table=True):
+    """The student says a review is wrong. Theirs to say: nobody checks it, so
+    what it gives back has a limit per month (app/credits.py)."""
+
+    #: The review: it is reported once.
+    check_id: str = Field(primary_key=True)
+    note: str = ""
+    #: Whether the exercise may be used to measure and improve Write. Without it,
+    #: `app.case` does not touch the review.
+    share: bool = False
+    created_at: datetime = Field(default_factory=_now)
+
+
 class User(SQLModel, table=True):
     """Someone who may come in. Without a password: a code goes to the email."""
 

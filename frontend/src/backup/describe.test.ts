@@ -2,11 +2,13 @@ import { expect, test } from "vitest";
 import { describeNotebookBackup, describeServerBackup } from "./describe";
 
 test("the library says plainly whether the notes exist anywhere but on this iPad", () => {
-  expect(describeNotebookBackup(false, 3)).toMatchObject({ tone: "warn" });
-  expect(describeNotebookBackup(false, 0).text).toContain("solo en este iPad");
-  expect(describeNotebookBackup(true, 0)).toEqual({ tone: "ok", text: "Todos tus cuadernos tienen copia en el servidor." });
-  expect(describeNotebookBackup(true, 1).text).toBe("1 cuaderno tiene cambios sin copia en el servidor.");
-  expect(describeNotebookBackup(true, 4)).toEqual({ tone: "warn", text: "4 cuadernos tienen cambios sin copia en el servidor." });
+  expect(describeNotebookBackup("off", 3)).toMatchObject({ tone: "warn" });
+  expect(describeNotebookBackup("off", 0).text).toContain("solo en este iPad");
+  expect(describeNotebookBackup("account", 1).text).toContain("Mi cuenta");
+  expect(describeNotebookBackup("closed", 0).text).toContain("siguen aquí");
+  expect(describeNotebookBackup("on", 0)).toEqual({ tone: "ok", text: "Todos tus cuadernos tienen copia en el servidor." });
+  expect(describeNotebookBackup("on", 1).text).toBe("1 cuaderno tiene cambios sin copia en el servidor.");
+  expect(describeNotebookBackup("on", 4)).toEqual({ tone: "warn", text: "4 cuadernos tienen cambios sin copia en el servidor." });
 });
 
 test("the server's own backup is described with what could go wrong said first", () => {

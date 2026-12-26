@@ -1,4 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { noteCredits, usePrice } from "../account/credits";
+import { reportReview } from "../account/api";
+import { ACCOUNTS_URL } from "../account/server";
+import { own, session } from "../account/space";
+import type { Section } from "../settings/Settings";
 import { db, loadPages, type Page, type Photo, type Review, type SavedPlot } from "../db";
 import { fitView, type PlotView } from "../plot/evaluate";
 import { PlotCard } from "../plot/PlotCard";
@@ -7,7 +12,7 @@ import { START } from "../plot/surface";
 import { SurfaceCard } from "../plot/SurfaceCard";
 import { ExportDialog } from "../export/ExportDialog";
 import { useLiveQuery } from "dexie-react-hooks";
-import { getChat, isUnreachable, loadConfig, postCheck, postPlot, postCorrection, postExplain, postHint, postSolve, streamChat, type ChatMessage, type CheckResponse } from "../review/api";
+import { ApiError, getChat, isUnreachable, NotConnected, loadConfig, postCheck, postPlot, postCorrection, postExplain, postHint, postSolve, streamChat, type ChatMessage, type CheckResponse } from "../review/api";
 import { enqueue, sendQueued, toReview } from "../review/queue";
 import { recoverReviews } from "../backup/archive";
 import { markPending } from "../backup/sync";
@@ -39,17 +44,25 @@ async function finishedChat(reviewId: string, message: string, before: number): 
 }
 
 /** A notebook: the toolbar (React) on top of the drawing surface (NotebookCanvas). */
-export function CanvasView({ notebookId, startPageId, openReviewId, split, onError, onLibrary, onSettings, onPlace, onMap, onSplit }: {
+const TIP = own("tipped");
+const canSignIn = !!ACCOUNTS_URL || !!session;
+
+export function CanvasView({ notebookId, startPageId, openReviewId, split, tips, onError, onLibrary, onSettings, onStartOwn, onPlace, onMap, onSplit }: {
   notebookId: string;
   /** Open on this page (a practice exercise, a search hit) instead of the first one. */
   startPageId?: string;
   /** Open with this saved review in the panel (a search hit). */
   openReviewId?: string;
+  /** Tell someone who has not reviewed anything yet how it is done. */
+  tips: boolean;
+  /** From the example notebook to one of their own. */
+  onStartOwn(): void;
   /** Whether there are two pages side by side. */
   split: boolean;
   onError: (message: string) => void;
   onLibrary: () => void;
-  onSettings: () => void;
+  /** Open Settings, on a given section or where it always opens. */
+  onSettings: (section?: Section) => void;
   /** The page in view changed. */
   onPlace: (pageId: string) => void;
   /** Open the map on this page. */
@@ -120,6 +133,14 @@ export function CanvasView({ notebookId, startPageId, openReviewId, split, onErr
   const [plotting, setPlotting] = useState(false);
   const graphs = useLiveQuery(() => db.plots.where("notebook_id").equals(notebookId).count(), [notebookId]) ?? 0;
   const [backOnline, setBackOnline] = useState(false);
+  const checkPrice = usePrice("check"), plotPrice = usePrice("plot");
+  // Until the first review of their own: what to do next, one line at a time.
+  const [tipped, setTipped] = useState(() => !tips || localStorage.getItem(TIP) === "1");
+  const tip = useLiveQuery(async () => !tipped && !(await db.notebooks.get(notebookId))?.example && !(await db.reviews.filter((r) => !r.example).count()), [tipped, notebookId]);
+  const hideTip = () => {
+    localStorage.setItem(TIP, "1");
+    setTipped(true);
+  };
   useEffect(() => {
     // Arriving from a search hit: show the review that matched.
     if (!openReviewId) return;
@@ -206,6 +227,7 @@ export function CanvasView({ notebookId, startPageId, openReviewId, split, onErr
       return;
     }
     setPanel({ kind: "loading", since: Date.now() });
+    hideTip();
     const selection = { notebookId, pageId: snapshot.pageId, box: snapshot.box, strokes: snapshot.strokes };
     const slug = await subjectSlug();
     const image = await snapshot.image;
@@ -230,7 +252,7 @@ export function CanvasView({ notebookId, startPageId, openReviewId, split, onErr
       // The backend could not be reached at all: nothing was spent, so the request is worth keeping.
       // Or it took too long and is probably done by now: sent again with its id, it is not paid twice.
       if (isUnreachable(message)) await park(message.startsWith("El backend tardó") ? "El backend tardó demasiado en responder." : "No se pudo conectar con el backend.");
-      else setPanel({ kind: "error", message });
+      else setPanel({ kind: "error", message, connect: canSignIn && (error instanceof NotConnected || (error instanceof ApiError && error.status === 401)) });
     }
   };
   /** The slug the backend reads this notebook's subject as: it decides notation and checks. */
@@ -248,7 +270,7 @@ export function CanvasView({ notebookId, startPageId, openReviewId, split, onErr
       const found = await postPlot(loadConfig(), await snapshot.image, await subjectSlug());
       if (!found.plottable || !found.tree) {
         // Said plainly, with what it cost: nothing is drawn rather than something made up.
-        onError(`No puedo graficarla: ${found.reason}. (Leerla costó ${found.cost_usd.toFixed(3)} USD.)`);
+        onError(`No puedo graficarla: ${found.reason}. (Leerla costó ${plotPrice ?? `${found.cost_usd.toFixed(3)} USD`}.)`);
         return;
       }
       const saved: SavedPlot = {
@@ -328,6 +350,13 @@ export function CanvasView({ notebookId, startPageId, openReviewId, split, onErr
     },
     onChangeError: async (id: number, change: Parameters<typeof changeInBank>[2]) => void (await changeInBank(loadConfig(), id, change)),
     onRemoveError: (id: number) => removeFromBank(loadConfig(), id),
+    onReport: async (note: string, share: boolean) => {
+      if (panel?.kind !== "result") return 0;
+      const { refunded, credits } = await reportReview(loadConfig(), panel.review.id, note, share);
+      noteCredits(credits);
+      await db.reviews.update(panel.review.id, { reported: true });
+      return refunded;
+    },
   };
   const failed = (what: string) => () => onError(`No se pudo ${what}.`);
   /** Run a command on the page at the centre of the screen, then rebuild if it changed the pages. */
@@ -382,7 +411,7 @@ export function CanvasView({ notebookId, startPageId, openReviewId, split, onErr
     ...(graphs ? [{ label: `Gráficas guardadas (${graphs})`, run: () => setGraphsOpen(true) }] : []),
   ];
   const menu: MenuGroup[] = [
-    { title: "Revisar", items: [{ label: "Revisar la página completa", run: () => void review(true) }, ...saved] },
+    { title: "Revisar", items: [{ label: `Revisar la página completa${checkPrice ? ` · ${checkPrice}` : ""}`, run: () => void review(true) }, ...saved] },
     {
       title: "Hojas",
       items: [
@@ -452,7 +481,7 @@ export function CanvasView({ notebookId, startPageId, openReviewId, split, onErr
         onDuplicateSelection={() => canvas.current?.duplicateSelection()}
         onReview={() => void review()}
         onPlot={() => void plot()}
-        onSettings={onSettings}
+        onSettings={() => onSettings()}
         onLibrary={onLibrary}
         add={add}
         menu={menu}
@@ -536,8 +565,18 @@ export function CanvasView({ notebookId, startPageId, openReviewId, split, onErr
           actions={{ ...actions, ...bankActions }}
           onSendQueued={(item) => sendQueued(loadConfig(), item)}
           onOpen={(opened) => setPanel({ kind: "result", review: opened })}
+          onConnect={() => onSettings("account")}
+          onStartOwn={onStartOwn}
           onClose={() => setPanel(null)}
         />
+      )}
+      {tip && !panel && !readOnly && (
+        <div className="tip" role="status">
+          <span>{state.hasSelection ? <>Ahora toca <b>Revisar</b>, arriba.</>
+            : active === "lasso" ? "Rodea tu desarrollo con el lápiz, sin tocar otra cosa."
+              : <>Escribe un ejercicio con sus pasos. Para revisarlo, toca el <b>lazo</b> y enciérralo.</>}</span>
+          <button type="button" aria-label="Quitar la ayuda" onClick={hideTip}>✕</button>
+        </div>
       )}
     </>
   );

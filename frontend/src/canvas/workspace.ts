@@ -1,4 +1,5 @@
 // Which notebooks are open: the tabs, and the one or two pages on screen. Pure.
+import { own } from "../account/space";
 
 export interface Tab {
   notebookId: string;
@@ -81,7 +82,7 @@ export function only(w: Workspace, ids: Set<string>): Workspace {
   return { tabs: w.tabs.filter((t) => ids.has(t.notebookId)), panes, focus: Math.min(w.focus, Math.max(0, panes.length - 1)) };
 }
 
-const KEY = "paso:workspace";
+const KEY = own("workspace");
 
 export function save(w: Workspace) {
   try {

@@ -20,6 +20,7 @@ export function mergeReview(review: Review, response: CheckResponse, totalSecond
     cost_usd: review.cost_usd + response.cost_usd,
     month_spend_usd: response.usage.month_spend_usd,
     budget_usd: response.usage.budget_usd,
+    reported: response.reported ?? review.reported,
   };
 }
 

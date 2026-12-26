@@ -7,6 +7,7 @@ import logging
 import smtplib
 import threading
 from datetime import UTC, datetime
+from pathlib import Path
 
 from fastapi import BackgroundTasks, FastAPI, HTTPException
 from pydantic import BaseModel, Field
@@ -32,6 +33,8 @@ class SignIn(BaseModel):
 
 
 class SignedIn(BaseModel):
+    #: The app keeps the notes of each account apart, by this.
+    id: str
     token: str
     email: str
 
@@ -45,11 +48,19 @@ class Device(BaseModel):
 
 
 class Account(BaseModel):
+    id: str
     email: str
     devices: list[Device]
 
 
-def add_account_routes(app: FastAPI, Who, engine: Engine, mailer: Mailer | None) -> None:
+class Goodbye(BaseModel):
+    #: Typed again by whoever asks: this cannot be undone.
+    email: str = Field(max_length=300)
+
+
+def add_account_routes(
+    app: FastAPI, Who, engine: Engine, mailer: Mailer | None, data_dir: Path
+) -> None:
     """`Who` is create_app()'s dependency: the live session of whoever asks."""
     # Counting the codes sent and adding one are a single step.
     issuing = threading.Lock()
@@ -93,9 +104,9 @@ def add_account_routes(app: FastAPI, Who, engine: Engine, mailer: Mailer | None)
             raise HTTPException(422, str(exc)) from exc
         with Session(engine) as db:
             token = accounts.sign_in(db, email, body.code, body.device)
-        if token is None:
-            raise HTTPException(401, "Ese código no es válido o ya venció. Pide otro.")
-        return SignedIn(token=token, email=email)
+            if token is None:
+                raise HTTPException(401, "Ese código no es válido o ya venció. Pide otro.")
+            return SignedIn(id=accounts.find(db, email).id, token=token, email=email)
 
     @app.delete("/api/auth/session")
     def sign_out(who: Who) -> dict[str, bool]:
@@ -114,6 +125,7 @@ def add_account_routes(app: FastAPI, Who, engine: Engine, mailer: Mailer | None)
                 .order_by(AuthSession.last_seen_at.desc())
             ).all()
             return Account(
+                id=user.id,
                 email=user.email,
                 devices=[
                     Device(
@@ -125,6 +137,16 @@ def add_account_routes(app: FastAPI, Who, engine: Engine, mailer: Mailer | None)
                     for row in rows
                 ],
             )
+
+    @app.post("/api/account/delete")
+    def delete_account(who: Who, body: Goodbye) -> dict[str, bool]:
+        """Everything of this account, for good. A POST, because it carries a body."""
+        with Session(engine) as db:
+            user = db.get(User, who.user_id)
+            if body.email.strip().lower() != user.email:
+                raise HTTPException(422, "Ese no es el correo de esta cuenta. No se borró nada.")
+            accounts.delete_account(db, user, data_dir)
+        return {"ok": True}
 
     @app.delete("/api/account/devices/{device_id}")
     def close_device(who: Who, device_id: str) -> dict[str, bool]:

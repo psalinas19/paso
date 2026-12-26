@@ -3,6 +3,7 @@ import type { BankError, ChatMessage, CheckResponse, Exercise, Explanation, Hint
 import type { PlotTree, PlotView } from "./plot/evaluate";
 import type { SurfaceView } from "./plot/surface";
 import type { Stroke } from "./strokes/format";
+import { SPACE } from "./account/space";
 import { termOf } from "./library/names";
 
 export interface Semester {
@@ -30,6 +31,8 @@ export interface Notebook {
   position: number;
   /** Its pages are not on this iPad: the semester was archived and the server holds them (SPEC 5). */
   evicted?: boolean;
+  /** The one that came with the app, to look at. It stays on this device until something is written on it. */
+  example?: boolean;
 }
 
 export interface Page {
@@ -134,6 +137,10 @@ export interface Review {
   cost_usd: number;
   month_spend_usd: number;
   budget_usd: number;
+  /** The student said it is wrong, and got its credits back. */
+  reported?: boolean;
+  /** Part of the example notebook: made here, the server does not know it. */
+  example?: boolean;
 }
 
 /** A review asked for with no connection, waiting for the user to send it (SPEC 6.9). */
@@ -184,7 +191,8 @@ export interface SavedPlot {
   surface?: SurfaceView;
 }
 
-export const db = new Dexie("paso") as Dexie & {
+/** The notes of whoever is writing: each account has a database of its own here (account/space.ts). */
+export const db = new Dexie(SPACE) as Dexie & {
   semesters: EntityTable<Semester, "id">;
   subjects: EntityTable<Subject, "id">;
   notebooks: EntityTable<Notebook, "id">;
