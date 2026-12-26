@@ -1756,7 +1756,7 @@ html:has(.library) body {
 
 /* An upright iPad, and half of one on its side: narrower buttons, so that all of them, ⋯ included, stay in sight. */
 @container (max-width: 1050px) {
-  .toolbar .tool {
+  .toolbar .tool:not(.review-button, .plot-button) {
     width: 36px;
   }
 
@@ -1764,13 +1764,17 @@ html:has(.library) body {
     margin: 0 2px;
   }
 
+  /* With something selected there can still be more than fit: a second row, instead of hiding ⋯. */
   .toolbar {
+    flex-wrap: wrap;
+    justify-content: center;
+    width: max-content;
     gap: 1px;
   }
 }
 
-@container (max-width: 780px) {
-  .toolbar .tool {
+@container (max-width: 900px) {
+  .toolbar .tool:not(.review-button, .plot-button) {
     width: 32px;
   }
 
@@ -1778,12 +1782,8 @@ html:has(.library) body {
     margin: 0 1px;
   }
 
-  /* With something selected there are more buttons than fit in half a screen: a second row, instead of hiding ⋯. */
-  .toolbar {
-    flex-wrap: wrap;
-    justify-content: center;
-    width: max-content;
-    gap: 1px;
+  .toolbar :is(.review-button, .plot-button) {
+    padding: 0 9px;
   }
 }
 

@@ -4,6 +4,7 @@
 // event; routing them through React state would re-render per event and add
 // latency. React only owns the toolbar and talks to this class through methods.
 import { liveQuery } from "dexie";
+import { markPending } from "../backup/sync";
 import { announce, follow, type LiveChange } from "../backup/live";
 import { db, isPhoto, loadPages, loadStrokes, type Page, type Photo, type Review } from "../db";
 import { MARK_RADIUS, markAnchor, markAt, marksFor, type Mark, type MarkTone } from "../review/marks";
@@ -14,6 +15,7 @@ import { outlinePoints, svgPath } from "../strokes/outline";
 import { adjustShape, recognizeShape, shapePoints, type Shape } from "../strokes/shapes";
 import { handlesOf, isScribble, scaleFactors, scribbleTargets, tapCommand, type Axes } from "./gestures";
 import { draggedAngle, drawPhoto, inLasso, inOrder, photoAt, photoBox, transformed, withAngle } from "./photos";
+import { landing, shifted, strayInk } from "./landing";
 import { loadPicture, pictureOf } from "./pictures";
 import { BACKGROUND_COLOR, BACKGROUND_LINE_WIDTH, backgroundLines, clampView, fitWidth, PAGE_H, PAGE_W, toPage, viewAtPage, zoomAt, type View } from "./view";
 
@@ -59,6 +61,8 @@ const HANDLE_RADIUS = 18; // screen px, touch target of a selection corner
 const KNOB = 34; // screen px from a photo to the knob that turns it
 /** A tap of a finger picks a photo up only if the pen has been away this long: a hand arriving to write is no tap. */
 const PEN_AWAY_MS = 1500;
+/** Dragging the selection this close to the top (the toolbar is there) or the bottom of the screen scrolls to what follows. */
+const EDGE_TOP = 90, EDGE_BOTTOM = 70;
 /** A lasso this small, in screen px, is a tap. */
 const TAP_LASSO = 10;
 const SELECT_COLOR = "#1d4ed8";
@@ -101,7 +105,7 @@ type Current =
   | { mode: "ink"; id: number; page: number; points: Point[]; shape: Shape | null; base: Shape | null; snapFrom: XY; holdAnchor: XY; time: number }
   | { mode: "erase"; id: number; last: XY; at: XY; removed: Stroke[] }
   | { mode: "lasso"; id: number; page: number; points: XY[] }
-  | { mode: "move" | "scale"; id: number; start: XY; now: XY; anchor: XY; axes: Axes }
+  | { mode: "move" | "scale"; id: number; start: XY; now: XY; anchor: XY; axes: Axes; /** On screen: where it began, and where it is. */ from: XY; at: XY }
   /** Turning a photo by its knob. */
   | { mode: "turn"; id: number; start: XY; now: XY }
   /** The pen came down on a review mark: a tap opens it, and no ink is laid. */
@@ -202,6 +206,7 @@ export class NotebookCanvas {
   private saving = 0;
   private stale = false;
   private unwatch: { unsubscribe(): void };
+  private edgeFrame = 0;
   private undoStack: Op[] = [];
   private redoStack: Op[] = [];
   private touches = new Map<number, XY>(); // fingers taking part in pan/zoom
@@ -304,6 +309,7 @@ export class NotebookCanvas {
     this.watcher.disconnect();
     this.unfollow();
     this.unwatch.unsubscribe();
+    cancelAnimationFrame(this.edgeFrame);
   }
 
   // --- commands from the toolbar -------------------------------------------
@@ -354,8 +360,9 @@ export class NotebookCanvas {
       points: d.stroke.points.map(([x, y, pr]): Point => [x + DUPLICATE_OFFSET, y + DUPLICATE_OFFSET, pr]),
       created_at: now + i, // on top, in the same order as the originals
     }));
+    const page = this.land(sel.page, copies, photos); // the copy of something at the edge would be past it
     this.commit({ before: [], after: copies, photos: { before: [], after: photos } });
-    this.reselect(sel, copies, photos);
+    this.reselect({ ...sel, page }, copies, photos);
     this.growIfLastHasInk();
   }
 
@@ -452,6 +459,16 @@ export class NotebookCanvas {
     const items = this.pages[from.page].drawn.filter((d) => ids.has(d.stroke.id));
     const now = this.photos.filter((p) => pictures.has(p.id));
     this.select(items.length || now.length ? { ...from, items, photos: now, box: unionBox([...items.map((d) => d.box), ...now.map(photoBox)]) } : null);
+  }
+
+  /** Settle what was dragged on the page it was dropped on; both lists are changed in place. Returns that page. */
+  private land(from: number, strokes: Stroke[], photos: Photo[]): number {
+    const boxes = [...strokes.map((s) => makeDrawn(s).box), ...photos.map(photoBox)];
+    const { page, dx, dy } = landing(unionBox(boxes), from, this.pages.length, PITCH, strokes.length > 0);
+    const page_id = this.pages[page].page.id;
+    strokes.forEach((s, i) => (strokes[i] = shifted(s, dx, dy, page_id)));
+    photos.forEach((p, i) => (photos[i] = { ...p, x: p.x + dx, y: p.y + dy, page_id }));
+    return page;
   }
 
   /** A tap on a photo selects it; anywhere else it lets go of the one selected. */
@@ -684,12 +701,23 @@ export class NotebookCanvas {
           const here = new Set(p.drawn.map((d) => d.stroke.id));
           p.drawn.unshift(...strokes.filter((s) => !here.has(s.id) && !p.gone?.has(s.id)).map(makeDrawn));
           p.gone = undefined;
+          this.rescueInk(p);
           this.growIfLastHasInk();
           this.invalidate();
         },
         () => this.events.onError("No se pudieron cargar los trazos de una página."),
       );
     }
+  }
+
+  /** Bring back ink an earlier version hid when it was moved to another page. Not a step to undo: that would hide it again. */
+  private rescueInk(p: PageState) {
+    const from = this.pages.indexOf(p);
+    if (this.readOnly || from < 0) return;
+    const { before, after } = strayInk(p.drawn.map((d) => d.stroke), from, this.pages.map((q) => q.page.id), PITCH);
+    if (!before.length) return;
+    this.apply({ before, after });
+    markPending(this.notebookId);
   }
 
   /** Ask for a redraw of the ink; many requests in one frame cost one redraw. */
@@ -759,15 +787,14 @@ export class NotebookCanvas {
 
   /**
    * The review marks of one page. Each is placed from the strokes it belongs to
-   * as they are now, so it follows them when they are moved and disappears with
-   * them when they are erased.
+   * as they are now, so it follows them when they are moved, to another page too,
+   * and disappears with them when they are erased.
    */
   private drawMarks(ctx: CanvasRenderingContext2D, index: number) {
     const p = this.pages[index];
-    const here = this.reviews.filter((r) => r.page_id === p.page.id);
-    if (!here.length || !p.loaded) return;
+    if (!this.reviews.length || !p.loaded) return;
     const ink = new Map(p.drawn.map((d) => [d.stroke.id, d]));
-    for (const mark of marksFor(here, (id) => ink.has(id))) {
+    for (const mark of marksFor(this.reviews, (id) => ink.has(id))) {
       const box = unionBox(mark.strokeIds.map((id) => ink.get(id)!.box));
       const placed: PlacedMark = { mark, page: index, anchor: markAnchor(box, !mark.stepId, PAGE_W), box };
       this.placed.push(placed);
@@ -1103,8 +1130,8 @@ export class NotebookCanvas {
       return Math.hypot(sc[0] - at[0], sc[1] - at[1]) <= HANDLE_RADIUS;
     });
     const p = this.local(e, sel.page);
-    if (handle) return { mode: "scale", id, start: handle.at, now: handle.at, anchor: handle.anchor, axes: handle.axes };
-    if (inBox(sel.box, p[0], p[1])) return { mode: "move", id, start: p, now: p, anchor: p, axes: "both" };
+    if (handle) return { mode: "scale", id, start: handle.at, now: handle.at, anchor: handle.anchor, axes: handle.axes, from: at, at };
+    if (inBox(sel.box, p[0], p[1])) return { mode: "move", id, start: p, now: p, anchor: p, axes: "both", from: at, at };
     return null;
   }
 
@@ -1158,9 +1185,37 @@ export class NotebookCanvas {
     if (c.mode === "mark") return; // waiting to see whether this is a tap
     if (c.mode === "erase") this.eraseTo(e);
     else if (c.mode === "lasso") c.points.push(this.local(e, c.page));
-    else c.now = this.local(e, this.selection!.page);
+    else {
+      c.now = this.local(e, this.selection!.page);
+      if (c.mode === "move") {
+        c.at = this.pos(e);
+        if (!this.edgeFrame) this.scrollAtEdge();
+      }
+    }
     this.scheduleOverlay();
   };
+
+  /** While the selection is held at the top or the bottom of the screen, bring the page before or after. */
+  private scrollAtEdge() {
+    let last = performance.now();
+    const step = () => {
+      this.edgeFrame = 0;
+      const c = this.current;
+      if (c?.mode !== "move" || !this.selection) return;
+      const y = c.at[1], h = this.host.clientHeight, gone = y - c.from[1];
+      // Only towards where it was dragged: one picked up near the edge does not run away.
+      const depth = gone > 12 && y > h - EDGE_BOTTOM ? -(y - h + EDGE_BOTTOM) / EDGE_BOTTOM : gone < -12 && y < EDGE_TOP ? (EDGE_TOP - y) / EDGE_TOP : 0;
+      if (!depth) return;
+      const now = performance.now(), dt = Math.min(50, now - last), ty = this.view.ty;
+      last = now;
+      this.applyView({ ...this.view, ty: ty + Math.max(-1, Math.min(1, depth)) * 0.9 * dt });
+      const [x, docY] = toPage(this.view, ...c.at);
+      c.now = [x, docY - this.selection.page * PITCH]; // the pen is still, the page is not
+      this.scheduleOverlay();
+      this.edgeFrame = requestAnimationFrame(step);
+    };
+    step();
+  }
 
   private moveTouch(e: PointerEvent) {
     const { touches } = this;
@@ -1337,15 +1392,18 @@ export class NotebookCanvas {
       this.tell({ goneStrokes: c.removed.map((s) => s.id) });
       this.events.onEraseEnd();
     } else if (c.mode === "lasso") {
-      const p = this.pages[c.page], loop = c.points.length > 2, around = boxOf(c.points);
+      const loop = c.points.length > 2, around = boxOf(c.points);
+      // It is about the page it goes around, wherever it began: the gap above a page belongs to the one before.
+      const over = this.pageAt(c.page * PITCH + (around[1] + around[3]) / 2), up = (c.page - over) * PITCH, p = this.pages[over];
+      const line = c.points.map(([x, y]): XY => [x, y + up]);
       if (Math.max(around[2] - around[0], around[3] - around[1]) * this.view.s < TAP_LASSO) {
         this.select(null);
-        this.tapPhoto(this.toScreen(c.page, c.points[0]));
+        this.tapPhoto(this.toScreen(over, line[0]));
         return;
       }
-      const items = loop && p ? p.drawn.filter((d) => fractionInside(d.stroke.points, c.points) >= 0.5) : [];
-      const photos = loop ? this.photosOn(c.page).filter((photo) => inLasso(photo, c.points)) : [];
-      this.reselect({ page: c.page }, items.map((d) => d.stroke), photos);
+      const items = loop && p ? p.drawn.filter((d) => fractionInside(d.stroke.points, line) >= 0.5) : [];
+      const photos = loop ? this.photosOn(over).filter((photo) => inLasso(photo, line)) : [];
+      this.reselect({ page: over }, items.map((d) => d.stroke), photos);
     } else if (c.mode === "turn") {
       this.hidden = new Set();
       const photo = this.selection!.photos[0], angle = draggedAngle(photo, c.start, c.now);
@@ -1361,8 +1419,10 @@ export class NotebookCanvas {
         const before = sel.items.map((d) => d.stroke);
         const after = before.map((s) => ({ ...s, points: s.points.map(([x, y, pr]): Point => [...f(x, y), pr]) }));
         const photos = sel.photos.map((p) => transformed(p, f));
+        const page = c.mode === "move" ? this.land(sel.page, after, photos) : sel.page;
         this.commit({ before, after, photos: { before: sel.photos, after: photos } });
-        this.reselect(sel, after, photos);
+        this.reselect({ ...sel, page }, after, photos);
+        this.growIfLastHasInk();
       }
     }
     this.drawOverlay();

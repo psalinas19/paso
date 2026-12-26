@@ -170,6 +170,7 @@ frontend/ios/                 proyecto de Xcode generado por Capacitor; PencilPl
 56. **Una `Cell` con `picture` es una foto**, no Python: lo que sea solo de una de las dos filtra con `isPhoto`. Quien junte imágenes de un cuaderno usa `picturesOf` (hojas **y** fotos), nunca solo `page.asset_id`; en el backend, `assets_of_copy`.
 57. **Un botón nuevo en la barra se mide a 744, 820, 1024 y en media pantalla, con algo seleccionado** (salen más botones): lo primero que desaparece es ⋯.
 58. **En una superficie, lo que no cabe en el rango se omite**, no se recorta (`sampleSurface`): un recorte plano es una meseta falsa.
+59. **Una hoja recorta lo que se sale de ella, así que nada se deja con coordenadas fuera.** Lo que se arrastra pasa por `landing` (`canvas/landing.ts`), que le cambia la hoja y lo mete completo; soltarlo sin cambiar `page_id` lo vuelve invisible. `strayInk` recupera al abrir la tinta que dejó así la versión del 2026-12-26.
 
 ## Idioma
 

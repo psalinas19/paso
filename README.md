@@ -78,6 +78,10 @@ Abre la misma dirección en la computadora (Chrome, Edge o Safari) y pon la mism
 
 Expórtalas a **PDF** desde GoodNotes, Notability, OneNote o Samsung Notes e impórtalo dentro de la materia, o en un cuaderno con **⋯ → Agregar PDF o imágenes como hojas…**. Llegan como hojas para escribir encima. La tinta vieja no se puede editar trazo por trazo: los archivos propios de esas apps son cerrados. Máximo 300 páginas por PDF.
 
+### Mover algo a otra hoja
+
+Enciérralo con el lazo y arrástralo a la otra hoja. Si no está a la vista, mantén lo que arrastras en el borde de abajo o de arriba: el cuaderno avanza solo. Sus marcas de revisión se van con él. Sirve igual para fotos y celdas de Python.
+
 ### Fotos en la hoja
 
 Toca el botón de la **imagen** en la barra (o **⋯ → Agregar foto a esta hoja…**) y elige una o varias. La foto queda debajo de la tinta: puedes escribir encima.

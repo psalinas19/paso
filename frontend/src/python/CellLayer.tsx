@@ -32,13 +32,14 @@ export function CellLayer({ cells, pageIds, view, readOnly, ref }: {
     <div ref={layer} className="cells">
       {cells.map((cell) => {
         const page = pageIds.indexOf(cell.page_id);
-        return page < 0 ? null : <CellBox key={cell.id} cell={cell} top={page * PITCH} scale={() => view()?.s ?? 1} readOnly={readOnly} />;
+        return page < 0 ? null : <CellBox key={cell.id} cell={cell} page={page} pageIds={pageIds} scale={() => view()?.s ?? 1} readOnly={readOnly} />;
       })}
     </div>
   );
 }
 
-function CellBox({ cell, top, scale, readOnly }: { cell: Cell; top: number; scale(): number; readOnly: boolean }) {
+function CellBox({ cell, page, pageIds, scale, readOnly }: { cell: Cell; page: number; pageIds: string[]; scale(): number; readOnly: boolean }) {
+  const top = page * PITCH;
   const [code, setCode] = useState(cell.code);
   const [status, setStatus] = useState("");
   const box = useRef<HTMLElement>(null);
@@ -89,9 +90,11 @@ function CellBox({ cell, top, scale, readOnly }: { cell: Cell; top: number; scal
         next = { w: Math.round(Math.max(150, Math.min(PAGE_W - cell.x, cell.w + dx))) };
         style.width = `${next.w}px`;
       } else {
-        next = { x: Math.round(Math.max(0, Math.min(PAGE_W - 60, cell.x + dx))), y: Math.round(Math.max(0, Math.min(PITCH - 60, cell.y + dy))) };
+        // Over the whole notebook: it belongs to the page its header is on.
+        const down = Math.max(0, Math.min(pageIds.length * PITCH - 60, top + cell.y + dy)), index = Math.floor(down / PITCH);
+        next = { page_id: pageIds[index], x: Math.round(Math.max(0, Math.min(PAGE_W - 60, cell.x + dx))), y: Math.round(Math.min(PITCH - 60, down - index * PITCH)) };
         style.left = `${next.x}px`;
-        style.top = `${top + next.y!}px`;
+        style.top = `${index * PITCH + next.y!}px`;
       }
     };
     const end = () => {
