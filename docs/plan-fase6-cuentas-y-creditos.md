@@ -1,6 +1,6 @@
 # Plan de la Fase 6: cuentas y créditos
 
-**Fecha:** 2026-12-26 · **Estado:** aprobado el 2026-12-26. **6a** ([ADR 0021](decisions/0021-cuentas.md)), **6b** ([ADR 0022](decisions/0022-creditos.md)) y **6c** ([ADR 0023](decisions/0023-la-app-con-cuentas.md)) construidas; falta la 6d.
+**Fecha:** 2026-12-26 · **Estado:** aprobado el 2026-12-26. **6a** ([ADR 0021](decisions/0021-cuentas.md)), **6b** ([ADR 0022](decisions/0022-creditos.md)), **6c** ([ADR 0023](decisions/0023-la-app-con-cuentas.md)) y **6d** ([ADR 0024](decisions/0024-privacidad-y-servidor.md)) construidas. Falta contratar y encender el servidor, terminar los textos legales y [la primera invitación](despliegue.md#un-servidor-para-estudiantes).
 
 **Meta:** que unos 10 estudiantes usen Write, cada uno con sus cuadernos y su saldo de IA, sin ver nada de los demás y sin que el gasto se salga de control. Es una prueba por invitación y gratuita: **cobrar y la App Store son fases posteriores**.
 
@@ -87,10 +87,11 @@ Cada una termina probada y se detiene para que la revises.
 ## Lo que necesito de ti
 
 1. **Un dominio.** Hace falta para mandar los códigos por correo y para que la dirección no dependa del hosting. No reemplaza la dirección actual.
-2. **Un servicio de correo.** Propongo Resend: varias fuentes hablan de 3,000 correos gratis al mes y 100 al día. Hay que confirmarlo en su página.
+2. **Un servicio de correo.** Propongo Resend: 3,000 correos gratis al mes y 100 al día ([su página](https://resend.com/docs/knowledge-base/what-is-resend-pricing), consultada el 2026-12-26).
 3. **El servidor.** Propongo Fly.io: la configuración ya existe y ya funcionó. No usaría la Beelink: es de VICA, depende de su internet y ahí correría la información de otras personas.
 4. **Una clave de Anthropic aparte**, con su propio límite de gasto.
-5. **El repositorio privado** antes de la primera invitación.
+5. **El repositorio privado** antes de la primera invitación. Ojo: la prueba de restauración de GitHub se salta en un repositorio privado, para no gastar minutos.
+6. **Los textos legales**, revisados por un profesional y con tus datos (`frontend/src/account/legal/`).
 
 Las entregas 6a, 6b y 6c se construyen y prueban sin nada de esto. Solo la 6d lo necesita. Las claves van directo en el servidor, nunca en un chat.
 

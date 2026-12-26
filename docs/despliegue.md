@@ -4,7 +4,7 @@ Para dejar de depender de tu laptop y del túnel. La libreta (`paso-libreta.paso
 
 > **Qué está comprobado.** La opción A (Fly.io) se siguió entera el 2026-11-16 y funciona. La subida de respaldos a R2, el 2026-12-23. La opción B no se ha seguido en un servidor real. La C se probó el 2026-12-26 en una máquina de prueba (arranca, pide el token, respalda), no todavía junto a Nextcloud.
 
-Hay cuatro caminos. Elige uno. El paso 1 (respaldos) es igual en todos.
+Hay cuatro caminos. Elige uno. El paso 1 (respaldos) es igual en todos. Para dar servicio a otras personas hay un apartado propio: [Un servidor para estudiantes](#un-servidor-para-estudiantes).
 
 ## 1. Un lugar para los respaldos, fuera del servidor (Cloudflare R2)
 
@@ -202,6 +202,61 @@ tailscale set --unattended=true
 El arranque crea la tarea programada `Write`: prioridad baja, sin límite de tiempo, y vuelve a levantarse si se cae. Hace un respaldo diario en `backend\backups`, **en el mismo disco**. Lo que diga el servidor queda en `backend\data\servidor.log`. Tras cambiar el `.env` o actualizar con `git pull` y `uv sync`, repite el paso 3. Para quitarlo, el mismo comando con `-Quitar`; los datos se quedan.
 
 `arranque.ps1` se prueba en un Windows de GitHub Actions (`.github/workflows/windows-startup.yml`), que no comprueba un reinicio de verdad.
+
+## Un servidor para estudiantes
+
+Es **otro** servidor: otra app en Fly, otro disco, otra clave de Anthropic y otro bucket. El tuyo no se toca. Los pasos no se han seguido en un servidor real; la restauración con dos cuentas sí se prueba en cada cambio.
+
+Antes necesitas un dominio, una cuenta de [Resend](https://resend.com) y una tarjeta en Fly. Las claves van directo en el comando del paso 4, nunca en un chat.
+
+1. **Correo.** En Resend agrega tu dominio y pon en él los registros que te pida. Espera a que diga *Verified* y crea una clave con permiso solo de envío.
+2. **Anthropic.** En la consola crea un *workspace* aparte con su propio límite mensual, y ahí una clave. Ese límite es el que protege tu dinero aunque este servidor falle.
+3. **Respaldos.** Repite el [paso 1](#1-un-lugar-para-los-respaldos-fuera-del-servidor-cloudflare-r2) con un bucket nuevo, por ejemplo `write-estudiantes`. No actives en él el bloqueo de objetos ni reglas de retención: impedirían borrar lo que alguien pidió borrar.
+4. **Fly**, desde `backend\`. Elige un nombre y ponlo también en `fly.estudiantes.toml`, en `app = "..."`:
+
+```powershell
+fly apps create NOMBRE
+```
+
+```powershell
+fly volumes create write_data --size 10 --region dfw -c fly.estudiantes.toml
+```
+
+```powershell
+fly secrets set -c fly.estudiantes.toml ANTHROPIC_API_KEY=... SMTP_HOST=smtp.resend.com SMTP_PORT=465 SMTP_USER=resend SMTP_PASSWORD=LA_CLAVE_DE_RESEND "MAIL_FROM=Write <hola@TU-DOMINIO>" BACKUP_REMOTE=r2:write-estudiantes RCLONE_CONFIG_R2_TYPE=s3 RCLONE_CONFIG_R2_PROVIDER=Cloudflare RCLONE_CONFIG_R2_NO_CHECK_BUCKET=true RCLONE_CONFIG_R2_ACCESS_KEY_ID=... RCLONE_CONFIG_R2_SECRET_ACCESS_KEY=... RCLONE_CONFIG_R2_ENDPOINT=https://....r2.cloudflarestorage.com
+```
+
+```powershell
+fly deploy -c fly.estudiantes.toml
+```
+
+5. **Comprueba.** Haz un respaldo, manda un correo de prueba y pide la lista de lo que falta. Debe terminar en «Listo para invitar»:
+
+```powershell
+fly ssh console -c fly.estudiantes.toml -C "respaldo create"
+```
+
+```powershell
+fly ssh console -c fly.estudiantes.toml -C "cuentas mail TU-CORREO"
+```
+
+```powershell
+fly ssh console -c fly.estudiantes.toml -C "cuentas ready"
+```
+
+6. **Textos legales.** Con lo que diga el profesional, edita `frontend/src/account/legal/privacidad.md` y `terminos.md`: llena lo que está entre corchetes y quita la línea de «Borrador». Si cambia el fondo, cambia la fecha de *Versión* en los dos y en `TERMS` de `backend/app/accounts.py`.
+7. **Enciende las cuentas en la app.** En `frontend/src/account/server.ts` pon la dirección en `PUBLISHED`, por ejemplo `"https://NOMBRE.fly.dev"`, y publica con `npm run deploy`. Si a los textos les falta algo, no compila y dice qué.
+8. **Pon el repositorio en privado** e invita primero a otro correo tuyo. Haz el recorrido completo en el iPad antes de invitar a nadie más:
+
+```powershell
+fly ssh console -c fly.estudiantes.toml -C "cuentas invite alguien@correo.com"
+```
+
+La app no manda un correo de invitación: avísale tú, con la dirección de la app.
+
+**Para el día a día:** `cuentas list`, `cuentas usage` (lo que cuesta cada quien), `cuentas reports`, `cuentas give`, `cuentas block`, `cuentas delete`. Si a alguien no le llega el código, `cuentas code su@correo.com` te lo dice a ti.
+
+**Si restauras un respaldo:** lo que había queda en una carpeta `antes-de-restaurar-…` que no se borra sola. Bórrala cuando ya no la necesites: el aviso promete 30 días.
 
 ## 2. Llevar al servidor lo que ya tienes en la laptop
 

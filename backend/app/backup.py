@@ -32,10 +32,12 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from app.config import Settings, get_settings
+from app.ownership import OWNER, USER_ID
 
 PREFIX = "paso-"
 SUFFIX = ".tar.gz"
@@ -47,6 +49,9 @@ FOLDERS = ("images", "notebooks")
 PICTURES = "assets"
 MANIFEST = "manifest.json"
 DATABASE = "paso.db"
+#: What people deleted, one JSON line each: {"at", "owner", "files"}. `files` are
+#: pictures of theirs; without it, the whole account. Never an email or a name.
+ERASED = "erased.jsonl"
 
 
 class BackupError(RuntimeError):
@@ -238,6 +243,9 @@ def push(settings: Settings, archive: Path) -> None:
         # Only what is missing there goes up. "copy" never deletes (unlike "sync").
         there = f"{settings.backup_remote.rstrip('/')}/{PICTURES}"
         _rclone("copy", "--size-only", str(pictures), there)
+    journal = settings.resolved_backup_dir / ERASED
+    if journal.is_file():
+        _rclone("copy", str(journal), settings.backup_remote)
     _rclone("copy", str(archive), settings.backup_remote)
     if archive.name not in remote_names(settings.backup_remote):
         raise BackupError("Subí el respaldo pero no aparece en el almacenamiento externo.")
@@ -257,8 +265,13 @@ def fetch(settings: Settings, name: str | None = None) -> Path:
     folder = settings.resolved_backup_dir
     folder.mkdir(parents=True, exist_ok=True)
     _rclone("copy", f"{remote}/{wanted}", str(folder))
-    if f"{PICTURES}/" in _rclone("lsf", settings.backup_remote).split("\n"):
+    there = _rclone("lsf", settings.backup_remote).split("\n")
+    if f"{PICTURES}/" in there:
         _rclone("copy", "--size-only", f"{remote}/{PICTURES}", str(folder / PICTURES))
+    if ERASED in there:
+        with tempfile.TemporaryDirectory(dir=folder) as work:
+            _rclone("copy", f"{remote}/{ERASED}", work)
+            _merge_journal(settings, Path(work) / ERASED)
     _hand_over(settings, folder / wanted, folder / PICTURES)
     return folder / wanted
 
@@ -335,6 +348,115 @@ def read_status(settings: Settings) -> dict:
         return {}
 
 
+# --- what was deleted on purpose -----------------------------------------------
+#
+# Archives expire by themselves; the pictures kept beside them do not, and an old
+# archive can bring back an account someone deleted. This journal settles both.
+# It lives with the backups, not with the data: restoring must not undo it.
+
+_noting = threading.Lock()
+
+
+def _journal(settings: Settings) -> list[dict]:
+    try:
+        lines = (settings.resolved_backup_dir / ERASED).read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return []
+    entries = []
+    for line in lines:
+        with contextlib.suppress(ValueError, KeyError, TypeError):
+            entry = json.loads(line)
+            datetime.fromisoformat(entry["at"])
+            if USER_ID.fullmatch(entry["owner"]) or entry["owner"] == OWNER:
+                entries.append(entry)
+    return entries
+
+
+def _write_journal(settings: Settings, entries: list[dict]) -> None:
+    path = settings.resolved_backup_dir / ERASED
+    fresh = path.with_suffix(".new")
+    fresh.write_text("".join(json.dumps(e) + "\n" for e in entries), encoding="utf-8")
+    fresh.replace(path)
+    _hand_over(settings, path)
+
+
+def note_erased(
+    settings: Settings, owner: str, files: list[str] | None = None, now: datetime | None = None
+) -> None:
+    """Remember that an account (or, with `files`, some of its pictures) is gone."""
+    folder = settings.resolved_backup_dir
+    if not settings.backup_enabled and not folder.is_dir():
+        return  # nobody makes backups here
+    folder.mkdir(parents=True, exist_ok=True)
+    entry = {"at": (now or datetime.now(UTC)).isoformat(), "owner": owner}
+    if files is not None:
+        entry["files"] = files
+    with _noting:
+        kept = _journal(settings)
+        if files is None and any(e["owner"] == owner and "files" not in e for e in kept):
+            return  # brought back by a restore: it counts from the first time
+        _write_journal(settings, [*kept, entry])
+
+
+def accounts_erased(settings: Settings) -> list[str]:
+    return [e["owner"] for e in _journal(settings) if "files" not in e]
+
+
+def let_go(settings: Settings, now: datetime, remote: bool) -> None:
+    """Drop from the backups the pictures deleted so long ago that no archive needs them."""
+    oldest = now - timedelta(
+        days=settings.backup_keep_days
+        + 7 * settings.backup_keep_weeks
+        + 31 * settings.backup_keep_months
+    )
+    if settings.backup_remote and not remote:
+        return  # both or neither: the note is what remembers it is still there
+    done = []
+    for entry in _journal(settings):
+        if datetime.fromisoformat(entry["at"]) > oldest:
+            continue
+        for path in _pictures_of(entry):
+            if (settings.data_dir / PICTURES / path).is_file():
+                continue  # in use again
+            here = settings.resolved_backup_dir / PICTURES / path
+            if here.is_dir():
+                shutil.rmtree(here)
+            here.unlink(missing_ok=True)
+            if settings.backup_remote:
+                _delete_there(settings, f"{PICTURES}/{path}")
+        done.append(entry)
+    if done:
+        with _noting:
+            _write_journal(settings, [e for e in _journal(settings) if e not in done])
+
+
+def _pictures_of(entry: dict) -> list[str]:
+    folder = "" if entry["owner"] == OWNER else f"{entry['owner']}/"
+    if "files" not in entry:
+        return [entry["owner"]] if folder else []  # never the folder of a personal server
+    return [folder + Path(str(name)).name for name in entry["files"]]
+
+
+def _delete_there(settings: Settings, path: str) -> None:
+    try:
+        # Files under a path, or the file itself. Never "sync" (rule 42).
+        _rclone("delete", f"{settings.backup_remote.rstrip('/')}/{path}")
+    except BackupError as exc:
+        if "not found" not in str(exc):
+            raise
+
+
+def _merge_journal(settings: Settings, there: Path) -> None:
+    """Add what the external storage remembers to what this server does."""
+    if not there.is_file():
+        return
+    with _noting:
+        kept = _journal(settings)
+        lines = there.read_text(encoding="utf-8").splitlines()
+        theirs = [json.loads(line) for line in lines if line.strip()]
+        _write_journal(settings, [*kept, *(e for e in theirs if e not in kept)])
+
+
 def _unsent(settings: Settings, now: datetime) -> Path | None:
     """Today's archive, if the last run made it and could not upload it: the hourly
     retry sends that one instead of piling up a new one each time."""
@@ -362,6 +484,7 @@ def run_once(settings: Settings, now: datetime | None = None) -> dict:
             # Also when the upload fails: old archives must not fill the disk
             # the notes live on while the remote is away.
             prune(settings, now, remote=status["remote"])
+            let_go(settings, now, remote=status["remote"])
         status["ok"] = True
         if not settings.backup_remote:
             status["detail"] = "Sin almacenamiento externo: el respaldo está solo en este servidor."

@@ -7,14 +7,15 @@ import logging
 import smtplib
 import threading
 from datetime import UTC, datetime
-from pathlib import Path
 
-from fastapi import BackgroundTasks, FastAPI, HTTPException
+from fastapi import BackgroundTasks, FastAPI, HTTPException, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import Engine
 from sqlmodel import Session, select
 
 from app import accounts
+from app.api.limits import Crowd
+from app.config import Settings
 from app.db import AuthSession, User
 from app.mail import Mailer
 
@@ -37,6 +38,8 @@ class SignedIn(BaseModel):
     id: str
     token: str
     email: str
+    #: Whether they agreed to the terms in force: without that, no review.
+    agreed: bool
 
 
 class Device(BaseModel):
@@ -50,7 +53,19 @@ class Device(BaseModel):
 class Account(BaseModel):
     id: str
     email: str
+    agreed: bool
     devices: list[Device]
+
+
+#: In an hour, from one address: enough for a classroom behind the same one.
+CODES_PER_ADDRESS = 60
+ENTRIES_PER_ADDRESS = 200
+
+
+class Agreement(BaseModel):
+    #: The version of the texts they had in front of them.
+    version: str = Field(max_length=40)
+    adult: bool
 
 
 class Goodbye(BaseModel):
@@ -59,7 +74,7 @@ class Goodbye(BaseModel):
 
 
 def add_account_routes(
-    app: FastAPI, Who, engine: Engine, mailer: Mailer | None, data_dir: Path
+    app: FastAPI, Who, engine: Engine, mailer: Mailer | None, settings: Settings
 ) -> None:
     """`Who` is create_app()'s dependency: the live session of whoever asks."""
     # Counting the codes sent and adding one are a single step.
@@ -82,8 +97,15 @@ def add_account_routes(
             # Not the address: a log is read by more people than the database.
             log.exception("No se pudo enviar un código de acceso")
 
+    codes, entries = Crowd(CODES_PER_ADDRESS), Crowd(ENTRIES_PER_ADDRESS)
+
+    def not_too_often(crowd: Crowd, request: Request) -> None:
+        named = settings.client_ip_header and request.headers.get(settings.client_ip_header)
+        if not crowd.lets(named or (request.client.host if request.client else "")):
+            raise HTTPException(429, "Demasiados intentos desde esta red. Espera un rato.")
+
     @app.post("/api/auth/code")
-    def ask_code(body: AskCode, later: BackgroundTasks) -> dict[str, bool]:
+    def ask_code(body: AskCode, later: BackgroundTasks, request: Request) -> dict[str, bool]:
         """Send a code by email. The answer, and how long it takes, is the same
         whether or not the address has an account: this must not become a way to
         find out who uses Write."""
@@ -93,20 +115,27 @@ def add_account_routes(
             email = accounts.clean_email(body.email)
         except accounts.AccountError as exc:
             raise HTTPException(422, str(exc)) from exc
+        not_too_often(codes, request)
         later.add_task(send_code, email)
         return {"ok": True}
 
     @app.post("/api/auth/session")
-    def sign_in(body: SignIn) -> SignedIn:
+    def sign_in(body: SignIn, request: Request) -> SignedIn:
         try:
             email = accounts.clean_email(body.email)
         except accounts.AccountError as exc:
             raise HTTPException(422, str(exc)) from exc
+        not_too_often(entries, request)
         with Session(engine) as db:
             token = accounts.sign_in(db, email, body.code, body.device)
             if token is None:
                 raise HTTPException(401, "Ese código no es válido o ya venció. Pide otro.")
-            return SignedIn(id=accounts.find(db, email).id, token=token, email=email)
+            return SignedIn(
+                id=accounts.find(db, email).id,
+                token=token,
+                email=email,
+                agreed=accounts.agreed(db, accounts.find(db, email).id),
+            )
 
     @app.delete("/api/auth/session")
     def sign_out(who: Who) -> dict[str, bool]:
@@ -127,6 +156,7 @@ def add_account_routes(
             return Account(
                 id=user.id,
                 email=user.email,
+                agreed=accounts.agreed(db, user.id),
                 devices=[
                     Device(
                         id=row.id,
@@ -138,6 +168,19 @@ def add_account_routes(
                 ],
             )
 
+    @app.post("/api/account/consent")
+    def consent(who: Who, body: Agreement) -> dict[str, bool]:
+        """They read how their work is used, are of age, and say yes."""
+        if not body.adult:
+            raise HTTPException(422, "Por ahora Write es solo para mayores de 18 años.")
+        if body.version != accounts.TERMS:
+            raise HTTPException(
+                409, "Los términos cambiaron. Cierra la app, vuelve a abrirla y léelos otra vez."
+            )
+        with Session(engine) as db:
+            accounts.agree(db, who.user_id)
+        return {"ok": True}
+
     @app.post("/api/account/delete")
     def delete_account(who: Who, body: Goodbye) -> dict[str, bool]:
         """Everything of this account, for good. A POST, because it carries a body."""
@@ -145,7 +188,7 @@ def add_account_routes(
             user = db.get(User, who.user_id)
             if body.email.strip().lower() != user.email:
                 raise HTTPException(422, "Ese no es el correo de esta cuenta. No se borró nada.")
-            accounts.delete_account(db, user, data_dir)
+            accounts.delete_account(db, user, settings)
         return {"ok": True}
 
     @app.delete("/api/account/devices/{device_id}")

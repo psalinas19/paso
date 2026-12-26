@@ -25,6 +25,15 @@ RUN printf '#!/bin/sh\ncd /srv/backend && exec .venv/bin/python -m app.backup "$
         > /usr/local/bin/respaldo \
     && chmod 755 /usr/local/bin/respaldo
 
+# `cuentas invite ...` the same way. A server's console opens as root: what it
+# writes must stay the API's, so it goes on as the API's user.
+RUN printf '%s\n' '#!/bin/sh' 'cd /srv/backend' \
+        'run=".venv/bin/python -m app.accounts"' \
+        '[ "$(id -u)" = 0 ] && run="setpriv --reuid=paso --regid=paso --clear-groups $run"' \
+        'exec $run "$@"' \
+        > /usr/local/bin/cuentas \
+    && chmod 755 /usr/local/bin/cuentas
+
 # Not root: a bug in the API should not own the machine. /data and /backups are
 # the only places it writes; mount volumes there.
 RUN useradd --system --uid 10001 --home /srv/backend paso \
@@ -42,5 +51,6 @@ ENV PATH="/srv/backend/.venv/bin:$PATH" \
 EXPOSE 8000
 VOLUME ["/data", "/backups"]
 
-# One process: the SQLite file and the verifier's worker are not made to be shared.
+# One process: the SQLite file and what it keeps in memory are not made to be shared.
+# It starts VERIFY_WORKERS more, for the maths.
 CMD ["python", "-m", "uvicorn", "app.api.main:app", "--host", "0.0.0.0", "--port", "8000"]

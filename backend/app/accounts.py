@@ -12,6 +12,8 @@ tried: ten minutes, five attempts, and few codes per day.
     python -m app.accounts give ana@example.com 50 --note "Gracias por probar"
     python -m app.accounts plan ana@example.com 300  # credits every month; "normal" goes back
     python -m app.accounts usage                     # what each action and each person costs
+    python -m app.accounts ready                     # is anything missing before inviting?
+    python -m app.accounts mail me@example.com       # does the email arrive?
 """
 
 from __future__ import annotations
@@ -22,6 +24,7 @@ import logging
 import re
 import secrets
 import shutil
+import smtplib
 import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -30,13 +33,22 @@ from sqlalchemy import Engine, delete, update
 from sqlmodel import Session, func, select
 
 from app import credits
+from app.backup import accounts_erased, note_erased, read_status
 from app.config import Settings, get_settings
 from app.db import AuthSession, Check, LoginCode, Report, UsageLog, User, make_engine, month_spend
-from app.ownership import GONE, Owned, OwnedSession, folder_for
+from app.mail import smtp_mailer
+from app.ownership import GONE, KINDS, Owned, OwnedSession, folder_for
 from app.search import drop_index
 
 log = logging.getLogger("write.accounts")
 
+#: The version of the terms and the privacy notice in force: the date they carry
+#: in the app (frontend/src/account/legal). Changing it asks everybody again.
+TERMS = "2026-12-26"
+#: How long the privacy notice says a backup keeps what someone deleted.
+PROMISED_DAYS = 30
+#: Said instead of a review to whoever has not agreed yet. The app shows them the texts.
+CONSENT_FIRST = "Antes de tu primera revisión hay que leer y aceptar cómo se usan tus datos."
 CODE_MINUTES = 10
 CODE_ATTEMPTS = 5
 #: Asking again sooner than this sends nothing: the first email is on its way.
@@ -199,9 +211,32 @@ def sign_out(db: Session, user_id: str, session_id: str | None = None) -> int:
     return closed
 
 
-def delete_account(db: Session, user: User, data_dir: Path) -> None:
+def agreed(db: Session, user_id: str) -> bool:
+    user = db.get(User, user_id)
+    return user is not None and user.agreed_to == TERMS
+
+
+def agree(db: Session, user_id: str, now: datetime | None = None) -> None:
+    user = db.get(User, user_id)
+    user.agreed_to, user.agreed_at = TERMS, now or datetime.now(UTC)
+    db.add(user)
+    db.commit()
+
+
+def erase_again(engine: Engine, settings: Settings) -> int:
+    """Delete once more the accounts that a restored backup brought back."""
+    with Session(engine) as db:
+        back = [user for i in accounts_erased(settings) if (user := db.get(User, i))]
+        for user in back:
+            delete_account(db, user, settings)
+    return len(back)
+
+
+def delete_account(db: Session, user: User, settings: Settings) -> None:
     """Every row and every file of an account. The backups still hold it until they expire."""
     who = user.id
+    # First: if this stops half way, the next start finishes it.
+    note_erased(settings, who)
     # Overwrite what is deleted: SQLite only marks it as free space.
     db.connection().exec_driver_sql("PRAGMA secure_delete = ON")
     # What it cost stays, without saying whose it was: the month's limit counts it.
@@ -213,8 +248,8 @@ def delete_account(db: Session, user: User, data_dir: Path) -> None:
         db.execute(delete(table).where(table.user_id == who))
     db.delete(user)
     db.commit()
-    for kind in ("images", "notebooks", "assets"):
-        folder = folder_for(data_dir / kind, who)
+    for kind in KINDS:
+        folder = folder_for(settings.data_dir / kind, who)
         shutil.rmtree(folder, ignore_errors=True)
         if folder.exists():
             log.error("some files of a deleted account are still in %s", folder)
@@ -243,6 +278,8 @@ def main(argv: list[str] | None = None) -> int:
     planning.add_argument("email")
     planning.add_argument("amount", help="un número, o «normal» para lo que recibe todo el mundo")
     commands.add_parser("reports", help="revisiones que sus dueños dicen que están mal")
+    commands.add_parser("ready", help="revisa que el servidor esté listo para invitar a alguien")
+    commands.add_parser("mail", help="manda un correo de prueba").add_argument("email")
     commands.add_parser("usage", help="lo que cuesta de verdad cada acción y cada persona")
     args = parser.parse_args(argv)
     settings = get_settings()
@@ -252,6 +289,8 @@ def main(argv: list[str] | None = None) -> int:
         # would not be able to write to it.
         print("Todavía no hay base de datos: arranca el servidor una vez.", file=sys.stderr)
         return 1
+    if args.command == "ready":
+        return _ready(settings)
     engine = make_engine(url)
     try:
         with Session(engine) as db:
@@ -299,6 +338,56 @@ def _usage(db: Session, settings: Settings) -> None:
         print(f"{user.email}  ·  le quedan {left.total}  ·  costó {spent:.2f} USD")
 
 
+def _ready(settings: Settings) -> int:
+    """What would go wrong with people in, looked at before inviting them."""
+    kept = settings.backup_keep_days + 7 * settings.backup_keep_weeks
+    kept += 31 * settings.backup_keep_months
+    last = read_status(settings)
+    hosts = [origin for origin in settings.origins if "localhost" in origin and "://" in origin]
+    checks = [
+        (settings.accounts_enabled, "Cuentas encendidas", "falta ACCOUNTS_ENABLED=true"),
+        (bool(settings.anthropic_api_key), "Clave de Anthropic", "falta ANTHROPIC_API_KEY"),
+        (smtp_mailer(settings), "Servicio de correo", "faltan SMTP_HOST y MAIL_FROM"),
+        (settings.backup_enabled, "Respaldo diario", "falta BACKUP_ENABLED=true"),
+        (settings.backup_remote, "Copia fuera del servidor", "falta BACKUP_REMOTE"),
+        (
+            last.get("ok") and last.get("remote"),
+            "El último respaldo salió bien y está fuera",
+            f"haz uno con «respaldo create». {last.get('detail', '')}".strip(),
+        ),
+        (
+            # One day less: old copies are thrown away once a day.
+            kept < PROMISED_DAYS,
+            f"Los respaldos duran {kept} días",
+            f"duran {kept} y el aviso promete {PROMISED_DAYS}: baja BACKUP_KEEP_*",
+        ),
+        (settings.storage_mb, "Espacio máximo por cuenta", "STORAGE_MB está sin límite"),
+        (
+            not [h for h in hosts if not h.startswith("capacitor:")],
+            "Solo la app puede conectarse",
+            "quita los localhost de ALLOWED_ORIGINS",
+        ),
+    ]
+    for good, what, fix in checks:
+        print(f"  bien   {what}" if good else f"  FALTA  {what}: {fix}")
+    missing = sum(not good for good, *_ in checks)
+    print("Listo para invitar." if not missing else f"Todavía no invites a nadie: {missing} cosas.")
+    if smtp_mailer(settings):
+        print("Prueba también el correo: cuentas mail <tu correo>")
+    return 1 if missing else 0
+
+
+def _mail(settings: Settings, email: str) -> None:
+    send = smtp_mailer(settings)
+    if send is None:
+        raise AccountError("Faltan SMTP_HOST y MAIL_FROM.")
+    try:
+        send(email, "Prueba de Write", "Si lees esto, Write ya puede mandar códigos.\n")
+    except (OSError, smtplib.SMTPException) as exc:
+        raise AccountError(f"No se pudo mandar: {exc}") from exc
+    print("Enviado. Revisa que llegue, también en el correo no deseado.")
+
+
 def _reports(db: Session) -> None:
     rows = db.exec(
         select(Report, Check)
@@ -315,6 +404,9 @@ def _reports(db: Session) -> None:
 def _run(db: Session, args: argparse.Namespace, settings: Settings) -> int:
     if args.command == "usage":
         _usage(db, settings)
+        return 0
+    if args.command == "mail":
+        _mail(settings, clean_email(args.email))
         return 0
     if args.command == "reports":
         _reports(db)
@@ -345,7 +437,7 @@ def _run(db: Session, args: argparse.Namespace, settings: Settings) -> int:
     elif args.command == "delete":
         if input(f"Escribe {user.email} para borrarla: ").strip().lower() != user.email:
             raise AccountError("No se borró nada.")
-        delete_account(db, user, settings.data_dir)
+        delete_account(db, user, settings)
         print("Borrada. Los respaldos conservan una copia hasta que venzan.")
     elif args.command in ("give", "plan"):
         with OwnedSession(db.get_bind(), user.id) as own:

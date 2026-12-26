@@ -23,6 +23,9 @@ export const closeDevice = (config: BackendConfig, id: string) => call(config, `
 
 export const deleteAccount = (config: BackendConfig, email: string) => call(config, "/api/account/delete", asJson({ email }));
 
+/** They read the texts of `version`, are of age, and agree. */
+export const giveConsent = (config: BackendConfig, version: string) => call(config, "/api/account/consent", asJson({ version, adult: true }));
+
 export type Paid = "check" | "plot" | "correct" | "hint" | "explain" | "solve" | "chat" | "practice";
 
 export interface Movement {

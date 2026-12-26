@@ -37,11 +37,27 @@ function runtimeFiles(): Plugin {
   };
 }
 
+/** The app is not published for other people with texts that nobody has finished. */
+function finishedTexts(): Plugin {
+  return {
+    name: "finished-texts",
+    apply: "build",
+    buildStart() {
+      if (!/PUBLISHED = "https?:/.test(readFileSync("src/account/server.ts", "utf8"))) return;
+      for (const name of ["privacidad", "terminos"]) {
+        const missing = /\[[^\]a-z]+\]|Borrador pendiente[^*\n]*/.exec(readFileSync(`src/account/legal/${name}.md`, "utf8"));
+        if (missing) this.error(`Falta terminar src/account/legal/${name}.md antes de publicar para otras personas: ${missing[0]}`);
+      }
+    },
+  };
+}
+
 export default defineConfig({
   define: { __BUILT__: JSON.stringify(new Date().toISOString()), __PYODIDE_VERSION__: JSON.stringify(PYODIDE), __PDFJS_VERSION__: JSON.stringify(PDFJS) },
   plugins: [
     react(),
     runtimeFiles(),
+    finishedTexts(),
     // Precaches the whole app shell so the installed PWA opens in airplane mode.
     VitePWA({
       // "prompt" and we never prompt: a new version waits until the app is closed and

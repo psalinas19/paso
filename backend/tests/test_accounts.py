@@ -109,7 +109,7 @@ def ask_code(client, email):
     return client.post("/api/auth/code", json={"email": email})
 
 
-def come_in(client, engine, outbox, email, device="iPad"):
+def come_in(client, engine, outbox, email, device="iPad", agree=True):
     """Invite someone and sign them in; returns their headers."""
     with Session(engine) as db:
         accounts.invite(db, email)
@@ -117,7 +117,11 @@ def come_in(client, engine, outbox, email, device="iPad"):
     body = {"email": email, "code": last_code(outbox, email), "device": device}
     answer = client.post("/api/auth/session", json=body)
     assert answer.status_code == 200, answer.text
-    return {"Authorization": f"Bearer {answer.json()['token']}"}
+    headers = {"Authorization": f"Bearer {answer.json()['token']}"}
+    if agree:
+        yes = {"version": accounts.TERMS, "adult": True}
+        assert client.post("/api/account/consent", headers=headers, json=yes).status_code == 200
+    return headers
 
 
 def forget_codes(engine):
@@ -214,6 +218,11 @@ def calls(error_id, exercise_id, device_id):
         # Goes to a folder of one's own: allowed, and it does not touch Ana's.
         ("POST", "/api/assets/{asset_id}"): ({"asset_id": PICTURE}, {"files": selection()}, 200),
         ("DELETE", "/api/account/devices/{device_id}"): ({"device_id": device_id}, {}, 404),
+        ("POST", "/api/account/consent"): (
+            {},
+            {"json": {"version": accounts.TERMS, "adult": True}},
+            200,
+        ),
         ("DELETE", "/api/auth/session"): ({}, {}, 200),
         # Needs a session, and hers was just closed: tried on its own further down.
         ("POST", "/api/account/delete"): ({}, {"json": {"email": ANA}}, 401),

@@ -20,6 +20,7 @@ import json
 import os
 import re
 import threading
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, Any
@@ -98,8 +99,18 @@ def assets_of_copy(path: Path, folder: Path) -> list[Path]:
     return [f for i in ids if NOTEBOOK_ID.fullmatch(i) for f in folder.glob(f"{i}.*")]
 
 
-def add_notebook_routes(app: FastAPI, Db, auth: list, base: Path) -> None:
-    """Register the notebook backups. They live as files under `base`."""
+def add_notebook_routes(
+    app: FastAPI,
+    Db,
+    auth: list,
+    base: Path,
+    make_room: Callable[[str, int], None],
+    erased: Callable[[str, list[str]], None],
+) -> None:
+    """Register the notebook backups. They live as files under `base`.
+
+    `make_room` refuses what does not fit; `erased` hears which pictures were
+    deleted, so the backups let go of them too when their time comes."""
     base.mkdir(parents=True, exist_ok=True)
     # One upload at a time: checking the revision and writing the file are one step.
     writing = threading.Lock()
@@ -149,12 +160,16 @@ def add_notebook_routes(app: FastAPI, Db, auth: list, base: Path) -> None:
         if len(data) > MAX_NOTEBOOK_BYTES:
             raise HTTPException(413, "El cuaderno es demasiado grande para respaldarlo de una vez.")
 
+        # The previous version is replaced by the current one, and that by this.
+        previous = path.with_suffix(".prev")
+        make_room(owner_of(db), len(data) - (previous.stat().st_size if previous.exists() else 0))
+
         # Written beside the old copy and swapped in, so a cut connection or a
         # full disk can never leave half a notebook where a whole one was.
         fresh = path.with_suffix(".tmp")
         fresh.write_bytes(data)
         if path.exists():
-            os.replace(path, path.with_suffix(".prev"))
+            os.replace(path, previous)
         os.replace(fresh, path)
 
         subject = export.get("subject")
@@ -192,4 +207,6 @@ def add_notebook_routes(app: FastAPI, Db, auth: list, base: Path) -> None:
         db.commit()
         for stale in (path, path.with_suffix(".prev"), *pictures):
             stale.unlink(missing_ok=True)
+        if pictures:
+            erased(owner_of(db), [p.name for p in pictures])
         return {"ok": True}

@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { db } from "../db";
 import { listNotebooks, loadConfig } from "../review/api";
 import { askCode, deviceName, openSession } from "./api";
+import { LegalLinks } from "./Legal";
 import { ACCOUNTS_URL } from "./server";
 import { enter, readSpaces, session, type Session } from "./space";
 import { skipExample } from "../library/example";
@@ -94,7 +95,8 @@ export function SignIn({ email: fixed, onSkip }: {
             />
           </label>
           <button type="submit" className="primary" disabled={busy || !email.trim()}>{busy ? "Mandando el código…" : "Mandarme un código"}</button>
-          <p className="muted">Sin contraseña: te llega un código por correo. Por ahora se entra solo con invitación.</p>
+          <p className="muted">Sin contraseña: te llega un código por correo. Por ahora se entra solo con invitación y siendo mayor de 18 años.</p>
+          <p className="muted">Al entrar, tus notas se guardan también en el servidor. <LegalLinks /></p>
         </>
       ) : (
         <>

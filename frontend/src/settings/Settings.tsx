@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { Account } from "../account/Account";
 import { credits, usePurse } from "../account/credits";
 import { ACCOUNTS_URL } from "../account/server";
+import { LegalLinks } from "../account/Legal";
 import { session } from "../account/space";
 import { BackupLine } from "../backup/BackupLine";
 import { describeServerBackup } from "../backup/describe";
@@ -227,6 +228,7 @@ function About() {
         <Row title="Versión" note={new Date(__BUILT__).toLocaleString("es-MX", { dateStyle: "long", timeStyle: "short" })} />
         <Row title="Actualizar" note="Una versión nueva se descarga sola al abrir la app con internet y empieza a usarse la siguiente vez. Ciérrala del todo desde el selector de apps y vuelve a abrirla." />
         <Row title="Tus notas" note="Viven en este equipo, con copia en el servidor cuando estás conectado. No borres el ícono de la pantalla de inicio: con él se van las que aún no tengan copia." />
+        {(ACCOUNTS_URL || session) && <Row title="Tus datos" note="Qué se guarda, a quién se manda y cómo borrarlo."><LegalLinks /></Row>}
       </div>
     </>
   );

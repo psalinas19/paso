@@ -20,10 +20,23 @@ from app.schemas import StepVerification, VerificationStatus
 
 #: First element of a message that asks for a plot instead of a verification.
 PLOT_JOB = "plot"
+#: What one step may take, in bytes, on systems that can enforce it. Some integrals
+#: grow without end, and a small server would run out before the time does.
+MEMORY_LIMIT = 384 * 1024 * 1024
+#: A fresh interpreter, everywhere. Forked (the default on Linux), the worker would
+#: inherit the web server's own answer to "please stop", which is to ignore it, and
+#: every step that ran out of time would go on calculating forever. It would also
+#: hold open the pipes of the other workers.
+_context = mp.get_context("spawn")
 
 
 def _worker_main(conn: Connection) -> None:  # pragma: no cover - runs in a subprocess
     """Receive (subject, steps, step_id) triples; send back a verification."""
+    with contextlib.suppress(ImportError, ValueError, OSError):  # no such thing on Windows
+        import resource
+
+        resource.setrlimit(resource.RLIMIT_DATA, (MEMORY_LIMIT, MEMORY_LIMIT))
+
     # Imported inside the child so the parent does not pay for it twice.
     from app.verification.runner import verify_one_in_process
 
@@ -53,19 +66,22 @@ class TimeoutWorker:
 
     def __init__(self, timeout_seconds: float) -> None:
         self.timeout_seconds = timeout_seconds
-        self._process: mp.Process | None = None
+        self._process: mp.process.BaseProcess | None = None
         self._conn: Connection | None = None
 
     # --- lifecycle --------------------------------------------------------
 
     def _start(self) -> None:
-        parent_conn, child_conn = mp.Pipe()
-        process = mp.Process(target=_worker_main, args=(child_conn,), daemon=True)
+        parent_conn, child_conn = _context.Pipe()
+        process = _context.Process(target=_worker_main, args=(child_conn,), daemon=True)
         process.start()
         child_conn.close()
         self._process, self._conn = process, parent_conn
 
     def _restart(self) -> None:
+        # It is gone, or busy with something nobody is waiting for any more.
+        if self._process is not None:
+            self._process.kill()
         self.close()
         self._start()
 
@@ -79,7 +95,7 @@ class TimeoutWorker:
         if self._process is not None:
             self._process.join(timeout=1.0)
             if self._process.is_alive():
-                self._process.terminate()
+                self._process.kill()
                 self._process.join(timeout=2.0)
             self._process = None
 

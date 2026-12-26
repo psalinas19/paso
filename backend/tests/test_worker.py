@@ -7,6 +7,11 @@ app, and on Windows it cannot fall back to signal.alarm.
 
 from __future__ import annotations
 
+import sys
+from pathlib import Path
+
+import pytest
+
 from app.schemas import StepKind as K
 from app.schemas import StepRelation as R
 from app.schemas import VerificationStatus
@@ -62,3 +67,46 @@ def test_worker_recovers_after_a_timeout(ed):
         recovered = worker.verify(subject_data, steps_data, "s2")
 
     assert recovered.status is VerificationStatus.CORRECT
+
+
+HARD = "Eq(Integral(exp(x**2)*sin(x)**5/(1+x**7), x), y)"
+
+
+def test_a_step_that_runs_out_of_time_really_stops(ed):
+    """Even inside a web server, which answers SIGTERM its own way. It did not:
+    each one went on calculating, a gigabyte at a time, until the server died."""
+    import signal
+
+    from app.verification.worker import TimeoutWorker
+
+    before = signal.signal(signal.SIGTERM, lambda *_: None)
+    try:
+        subject = ed.model_dump(mode="json")
+        steps = [
+            mkstep("s1", "Eq(x**2, 4)", K.EQUATION, R.GIVEN),
+            mkstep("s2", HARD, K.EQUATION, R.EQUIVALENT, ("s1",)),
+        ]
+        data = [s.model_dump(mode="json") for s in steps]
+        with TimeoutWorker(timeout_seconds=60) as worker:
+            worker.verify(subject, data, "s1")  # warm
+            worker.timeout_seconds = 0.5
+            busy = worker._process
+            assert worker.verify(subject, data, "s2").method_used == "timeout"
+            assert not busy.is_alive()
+            last = worker._process
+        assert not last.is_alive()
+    finally:
+        signal.signal(signal.SIGTERM, before)
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="only enforced there")
+def test_a_step_cannot_take_all_the_memory(ed):
+    from app.verification.worker import TimeoutWorker
+
+    steps = [mkstep("s1", "Eq(2*x + 3, 7)", K.EQUATION, R.GIVEN).model_dump(mode="json")]
+    subject = ed.model_dump(mode="json")
+    with TimeoutWorker(timeout_seconds=60) as worker:
+        assert worker.verify(subject, steps, "s1").status is VerificationStatus.CORRECT
+        limits = Path(f"/proc/{worker._process.pid}/limits").read_text()
+    row = next(line for line in limits.splitlines() if line.startswith("Max data size"))
+    assert row.split()[3] == str(384 * 1024 * 1024)

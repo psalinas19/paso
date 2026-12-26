@@ -20,8 +20,13 @@ JPEG_QUALITY = 90
 PHOTO_SUFFIXES = {".jpg", ".jpeg", ".heic", ".heif"}
 
 
-class ImageTooLargeError(ValueError):
-    pass
+#: What an iPad or a phone can produce, with room to spare. A small file can hold
+#: a picture that takes gigabytes once opened.
+MAX_PIXELS = 50_000_000
+
+
+class ImageTooLargeError(OSError):
+    """An `OSError`, like a file that is not a picture: whoever reads one expects those."""
 
 
 def prepare_image(path: Path, max_edge: int) -> PreparedImage:
@@ -29,7 +34,13 @@ def prepare_image(path: Path, max_edge: int) -> PreparedImage:
     if not path.is_file():
         raise FileNotFoundError(f"No existe la imagen: {path}")
 
-    with Image.open(path) as opened:
+    try:
+        picture = Image.open(path)
+    except Image.DecompressionBombError as exc:
+        raise ImageTooLargeError(str(exc)) from exc
+    with picture as opened:
+        if opened.width * opened.height > MAX_PIXELS:
+            raise ImageTooLargeError(f"{opened.width} x {opened.height}")
         # Phones write orientation into EXIF rather than rotating the pixels.
         # Skipping this sends sideways handwriting to the model.
         image = ImageOps.exif_transpose(opened)

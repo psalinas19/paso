@@ -1,3 +1,4 @@
+import { askConsent, CONSENT_NEEDED } from "../account/consent";
 import { noteCredits } from "../account/credits";
 import { ACCOUNTS_URL } from "../account/server";
 import { expire, own, session } from "../account/space";
@@ -285,6 +286,8 @@ export async function call<T>(config: BackendConfig, path: string, init: Request
     return answer;
   } catch (error) {
     if (error instanceof ApiError && error.status === 401) closed(config);
+    // Nothing was sent to the model yet. If they agree now, this same request goes out again.
+    if (error instanceof ApiError && error.status === CONSENT_NEEDED && (await askConsent())) return call(config, path, init);
     throw error;
   }
 }
@@ -607,6 +610,7 @@ export async function streamChat(
   if (!response.ok || !response.body) {
     const detail = await response.json().then((b) => b.detail, () => null);
     if (response.status === 401) closed(config);
+    if (response.status === CONSENT_NEEDED && (await askConsent())) return streamChat(config, checkId, message, onText, image);
     throw new Error(typeof detail === "string" ? detail : `El backend respondió con un error (${response.status}).`);
   }
   const reader = response.body.getReader();

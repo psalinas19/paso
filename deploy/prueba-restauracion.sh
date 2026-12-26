@@ -80,5 +80,63 @@ api -X PUT "http://localhost:$PORT/api/notebooks/$NOTEBOOK?semester=2027-1" \
   -d '{"format":"paso-notebook","format_version":1,"notebook":{"id":"'$NOTEBOOK'","title":"Tarea 4"},"pages":[]}' >/dev/null
 docker exec paso-prueba respaldo create
 
+echo "7. Lo mismo con cuentas: dos personas, y una se va"
+docker rm -f paso-prueba >/dev/null
+docker volume rm paso-prueba-data paso-prueba-backups >/dev/null
+rm -rf "${OFFSITE:?}"/* 2>/dev/null || docker run --rm -u root -v "$OFFSITE":/offsite "$IMAGE" sh -c 'rm -rf /offsite/*'
+run+=(-e ACCOUNTS_ENABLED=true -e BACKUP_KEEP_DAYS=28 -e BACKUP_KEEP_WEEKS=0 -e BACKUP_KEEP_MONTHS=0)
+URL="http://localhost:$PORT/api"
+enter() { # correo -> imprime el token de su sesión. Como root, igual que la consola de Fly.
+  docker exec -u root -w / paso-prueba cuentas invite "$1" >/dev/null
+  local code
+  code="$(docker exec -u root -w / paso-prueba cuentas code "$1" | grep -oE '[0-9]{6}' | head -1)"
+  curl -fsS -X POST "$URL/auth/session" -H "Content-Type: application/json" \
+    -d "{\"email\":\"$1\",\"code\":\"$code\"}" | sed -E 's/.*"token":"([0-9a-f]+)".*/\1/'
+}
+as() { local token="$1"; shift; curl -fsS -H "Authorization: Bearer $token" "$@"; }
+keep() { # token, id del cuaderno, título
+  as "$1" -X PUT "$URL/notebooks/$2" -H "Content-Type: application/json" \
+    -d '{"format":"paso-notebook","format_version":1,"notebook":{"id":"'"$2"'","title":"'"$3"'"},"pages":[]}' >/dev/null
+}
+start
+ANA="$(enter ana@example.com)"; BETO="$(enter beto@example.com)"
+THEIRS=1b8f6c1e-2a47-4c5d-9e3f-1a2b3c4d5e6f
+keep "$ANA" $NOTEBOOK "De Ana"
+keep "$BETO" $THEIRS "De Beto"
+base64 -d <<<"$PNG" | as "$ANA" -X POST "$URL/assets/$PICTURE" -F "image=@-;filename=p.png" >/dev/null
+docker exec paso-prueba respaldo create >/dev/null
+WITH_BOTH="$(basename "$(ls -t "$OFFSITE"/paso-*.tar.gz | head -1)")"
+
+says() { local what="$1"; shift; "$@" | grep -q -- "$what"; }
+# Con "! orden" un fallo no detendría el script: esto sí.
+never() { local what="$1"; shift; if "$@" >/dev/null 2>&1; then echo "MAL: $what"; exit 1; fi; }
+
+lose_and_restore() {
+  docker rm -f paso-prueba >/dev/null
+  docker volume rm paso-prueba-data paso-prueba-backups >/dev/null
+  docker run --rm "${run[@]}" "$IMAGE" sh -c "respaldo fetch $WITH_BOTH && respaldo restore /backups/$WITH_BOTH"
+  start
+}
+
+echo "8. Se pierde el servidor: cada quien recupera lo suyo y nada del otro"
+lose_and_restore
+as "$ANA" "$URL/notebooks" | grep -q "De Ana"
+as "$BETO" "$URL/notebooks" | grep -q "De Beto"
+never "Ana ve lo de Beto" says "De Beto" as "$ANA" "$URL/notebooks"
+never "Beto ve lo de Ana" says "De Ana" as "$BETO" "$URL/notebooks"
+as "$ANA" "$URL/assets/$PICTURE" | cmp - <(base64 -d <<<"$PNG")
+never "Beto abre la imagen de Ana" as "$BETO" "$URL/assets/$PICTURE"
+
+echo "9. Ana borra su cuenta, y un respaldo de antes no la trae de vuelta"
+as "$ANA" -X POST "$URL/account/delete" -H "Content-Type: application/json" -d '{"email":"ana@example.com"}' >/dev/null
+sleep 1 # los respaldos se nombran por segundo
+docker exec paso-prueba respaldo create >/dev/null
+lose_and_restore
+never "la cuenta de Ana volvió" says ana@ docker exec paso-prueba cuentas list
+docker exec paso-prueba cuentas list | grep -q beto@
+never "la sesión de Ana sirve" as "$ANA" "$URL/notebooks"
+as "$BETO" "$URL/notebooks" | grep -q "De Beto"
+never "quedaron archivos de Ana" says "$NOTEBOOK" docker exec paso-prueba find /data/notebooks /data/assets
+
 echo
 echo "BIEN: el servidor se borró y volvió desde el respaldo externo, y sigue funcionando."

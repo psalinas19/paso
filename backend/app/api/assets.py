@@ -8,6 +8,7 @@ change: each is uploaded once, while the notebook goes up every few seconds.
 # annotations at runtime.
 
 import io
+from collections.abc import Callable
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, UploadFile
@@ -21,7 +22,7 @@ MAX_ASSET_BYTES = 12 * 1024 * 1024
 TYPES = {"JPEG": ("jpg", "image/jpeg"), "PNG": ("png", "image/png")}
 
 
-def add_asset_routes(app: FastAPI, Me, base: Path) -> None:
+def add_asset_routes(app: FastAPI, Me, base: Path, make_room: Callable[[str, int], None]) -> None:
     """`Me` is create_app()'s dependency: the id of whoever asks."""
     base.mkdir(parents=True, exist_ok=True)
 
@@ -43,10 +44,11 @@ def add_asset_routes(app: FastAPI, Me, base: Path) -> None:
             raise HTTPException(413, "La imagen de esa página es demasiado grande.")
         try:
             kind = Image.open(io.BytesIO(data)).format
-        except (UnidentifiedImageError, OSError) as exc:
+        except (UnidentifiedImageError, OSError, Image.DecompressionBombError) as exc:
             raise HTTPException(422, "Eso no es una imagen.") from exc
         if kind not in TYPES:
             raise HTTPException(422, "Solo se guardan imágenes JPEG o PNG.")
+        make_room(me, len(data))
         path = folder / f"{asset_id}.{TYPES[kind][0]}"
         fresh = path.with_suffix(".tmp")
         fresh.write_bytes(data)

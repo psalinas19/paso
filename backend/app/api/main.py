@@ -30,13 +30,14 @@ from PIL import UnidentifiedImageError
 from pydantic import BaseModel
 from sqlmodel import Session, func, select
 
-from app.accounts import session_for
+from app.accounts import CONSENT_FIRST, agreed, erase_again, session_for
 from app.api.accounts import add_account_routes
 from app.api.assets import add_asset_routes
 from app.api.common import Charge, UsageSummary
 from app.api.credits import add_credit_routes
 from app.api.errors import ErrorOut, add_error_routes, entries_of, follow_correction
 from app.api.keepalive import KeepAlive
+from app.api.limits import BodyLimit, PlainAnswers
 from app.api.notebooks import add_notebook_routes, pages_of_copy
 from app.api.practice import (
     EXAM_LOCKED,
@@ -50,6 +51,7 @@ from app.api.practice import (
 )
 from app.api.search import add_search_routes
 from app.backup import due as backup_due
+from app.backup import note_erased
 from app.backup import read_status as backup_status
 from app.backup import run_once as backup_once
 from app.cli_common import MissingApiKeyError, build_provider
@@ -71,7 +73,7 @@ from app.db import (
 )
 from app.llm.base import ChatTurn, LLMProvider, PreparedImage, ProviderError
 from app.mail import Mailer, smtp_mailer
-from app.ownership import OWNER, OwnedSession, folder_for, owner_of, taken
+from app.ownership import OWNER, OwnedSession, bytes_of, folder_for, owner_of, taken
 from app.recognition.image import prepare_image
 from app.recognition.service import recognize
 from app.schemas import (
@@ -92,8 +94,8 @@ from app.tutor.correction import MAX_LATEX_CHARS, UnknownStepError, correct_step
 from app.tutor.explain import build_explanation
 from app.tutor.hint import build_hint
 from app.tutor.solve import NothingToSolveError, build_solution
+from app.verification.pool import VerifierPool
 from app.verification.runner import verify, verify_recognition
-from app.verification.worker import TimeoutWorker
 
 #: What the notebook may ask for in its "speed" setting. The slower, more
 #: thorough levels stay a deliberate choice in .env, not a tap in the app.
@@ -220,32 +222,31 @@ def create_app(
     images_dir.mkdir(exist_ok=True)
     migrate(settings.resolved_database_url)
     engine = make_engine(settings.resolved_database_url)
+    if settings.accounts_enabled:
+        # A backup from before someone deleted their account brings it back: not for long.
+        erase_again(engine, settings)
     index_if_empty(engine)  # reviews made before the search index existed
     # A personal server has no credits: whoever pays the bill is the one writing.
     purse = Purse(engine, settings) if settings.accounts_enabled else None
 
-    # One verification process for the life of the server. Starting it and importing
+    # Verification processes for the life of the server. Starting one and importing
     # SymPy costs seconds on Windows; paying that on every review would eat a third
-    # of the 15 s budget (SPEC 10). The lock keeps its pipe to one request at a time.
-    worker = TimeoutWorker(settings.verify_timeout_seconds)
-    worker_lock = threading.Lock()
+    # of the 15 s budget (SPEC 10).
+    verifiers = VerifierPool(settings.verify_workers, settings.verify_timeout_seconds)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
         # Warm up in the background so the server answers health checks at once.
-        def warm() -> None:
-            step = Step(
-                id="s1",
-                latex="x",
-                sympy="x",
-                kind=StepKind.EXPRESSION,
-                relation=StepRelation.GIVEN,
-                confidence=1.0,
-            )
-            with worker_lock:
-                verify(load_subject_cached("general"), [step], worker=worker)
-
-        threading.Thread(target=warm, daemon=True).start()
+        step = Step(
+            id="s1",
+            latex="x",
+            sympy="x",
+            kind=StepKind.EXPRESSION,
+            relation=StepRelation.GIVEN,
+            confidence=1.0,
+        )
+        general = load_subject_cached("general")
+        verifiers.warm(lambda worker: verify(general, [step], worker=worker))
 
         stop = threading.Event()
 
@@ -261,10 +262,20 @@ def create_app(
             threading.Thread(target=keep_backups, daemon=True).start()
         yield
         stop.set()
-        worker.close()
+        verifiers.close()
 
     app = FastAPI(title="Write", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
     app.add_middleware(KeepAlive)
+
+    def allowed(token: str) -> bool:
+        if settings.accounts_enabled:
+            return session_for(engine, token) is not None
+        # Without a token of its own the server answers 503 to all, whatever they send.
+        mine = settings.app_token.encode()
+        return bool(mine) and secrets.compare_digest(token.encode(), mine)
+
+    app.add_middleware(BodyLimit, allowed=allowed)
+    app.add_middleware(PlainAnswers)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.origins,
@@ -393,7 +404,10 @@ def create_app(
         return usage.cost_usd
 
     def hold(db: Session, action: str, ref: str) -> str | None:
-        """Take the credits of a call before making it."""
+        """Take the credits of a call before making it. Nobody's handwriting
+        reaches the model before they have said they agree."""
+        if purse and not agreed(db, owner_of(db)):
+            raise HTTPException(428, CONSENT_FIRST)
         try:
             return purse.hold(owner_of(db), action, ref) if purse else None
         except NotEnough as exc:
@@ -568,7 +582,7 @@ def create_app(
                 raise HTTPException(502, str(exc)) from exc
 
             started = time.perf_counter()
-            with worker_lock:
+            with verifiers.borrow() as worker:
                 verification = verify_recognition(subject_config, recognition, worker=worker)
             verifying = time.perf_counter() - started
 
@@ -625,7 +639,7 @@ def create_app(
             finally:
                 path.unlink(missing_ok=True)
 
-            with worker_lock:
+            with verifiers.borrow() as worker:
                 found = worker.plot(
                     subject_config.model_dump(mode="json"),
                     [step.model_dump(mode="json") for step in recognition.steps],
@@ -716,7 +730,7 @@ def create_app(
                 raise HTTPException(502, str(exc)) from exc
 
             started = time.perf_counter()
-            with worker_lock:
+            with verifiers.borrow() as worker:
                 verification = verify(subject_config, updated, worker=worker)
             verifying = time.perf_counter() - started
 
@@ -779,7 +793,7 @@ def create_app(
 
         def run(steps: list[Step]) -> VerificationResult:
             started = time.perf_counter()
-            with worker_lock:
+            with verifiers.borrow() as worker:
                 result = verify(subject_config, steps, worker=worker)
             spent.append(time.perf_counter() - started)
             return result
@@ -991,8 +1005,22 @@ def create_app(
 
     add_error_routes(app, Db, auth)
     add_search_routes(app, Db, auth)
-    add_notebook_routes(app, Db, auth, settings.data_dir / "notebooks")
-    add_asset_routes(app, Me, settings.data_dir / "assets")
+
+    def make_room(me: str, more: int) -> None:
+        """Refuse what does not fit in the room of an account."""
+        most = settings.storage_mb * 1024 * 1024
+        if purse and most and more > 0 and bytes_of(settings.data_dir, me) + more > most:
+            raise HTTPException(
+                413,
+                f"Se llenó tu espacio en el servidor ({settings.storage_mb} MB). Tus notas siguen "
+                "en este equipo; borra del servidor algún cuaderno que ya no uses.",
+            )
+
+    def erased(me: str, names: list[str]) -> None:
+        note_erased(settings, me, names)
+
+    add_notebook_routes(app, Db, auth, settings.data_dir / "notebooks", make_room, erased)
+    add_asset_routes(app, Me, settings.data_dir / "assets", make_room)
     add_practice_routes(
         app,
         Db,
@@ -1013,7 +1041,7 @@ def create_app(
             Annotated[AuthSession, Depends(require_session)],
             engine,
             mailer or smtp_mailer(settings),
-            settings.data_dir,
+            settings,
         )
     return app
 

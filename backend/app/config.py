@@ -41,6 +41,9 @@ class Settings(BaseSettings):
 
     max_image_edge: int = Field(default=1600, ge=256, le=8000)
     verify_timeout_seconds: float = Field(default=10.0, gt=0)
+    #: Exercises verified at the same time. Each is a process of about 100 MB:
+    #: one is enough for a person, a server for several wants two or more.
+    verify_workers: int = Field(default=1, ge=1, le=16)
     monthly_budget_usd: float = Field(default=20.0, ge=0)
     recognition_cache_enabled: bool = True
     #: Also ask where each step is in the image, to place the marks when the
@@ -77,6 +80,11 @@ class Settings(BaseSettings):
     #: The most one person gets back in a month by saying a review is wrong.
     refund_credits: int = Field(default=40, ge=0)
     credit_prices: dict[str, int] = {}
+    #: Room each account has on the disk, in MB; 0 for no limit. Only with accounts.
+    storage_mb: int = Field(default=500, ge=0)
+    #: The header where the proxy in front writes who is calling ("Fly-Client-IP" on
+    #: Fly.io). Empty: the address that connects. Only one the proxy always overwrites.
+    client_ip_header: str = ""
     data_dir: Path = DATA_DIR
     #: Empty = SQLite file inside data_dir.
     database_url: str = ""

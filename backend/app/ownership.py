@@ -11,6 +11,7 @@ Two things live outside the ORM and take the owner by hand: the full-text index
 
 from __future__ import annotations
 
+import contextlib
 import re
 from pathlib import Path
 
@@ -23,6 +24,8 @@ from sqlmodel import Field, Session, SQLModel
 OWNER = "owner"
 #: Whose the cost of a deleted account is: the month's limit still counts it.
 GONE = "gone"
+#: The folders of the data directory that hold files of a person.
+KINDS = ("images", "notebooks", "assets")
 USER_ID = re.compile(r"^[0-9a-f]{32}$")
 
 
@@ -74,6 +77,18 @@ def taken(db: Session, model: type[Owned], row_id: str) -> bool:
     statement = select(model.owner_id).where(model.id == row_id)
     found = db.execute(statement, execution_options={"everyone": True}).scalar()
     return found is not None and found != owner_of(db)
+
+
+def bytes_of(data_dir: Path, owner: str) -> int:
+    """Everything one account keeps on the disk."""
+    total = 0
+    for kind in KINDS:
+        for file in folder_for(data_dir / kind, owner).rglob("*"):
+            # Another request may be swapping one in at this very moment.
+            with contextlib.suppress(FileNotFoundError):
+                if file.is_file():
+                    total += file.stat().st_size
+    return total
 
 
 def folder_for(base: Path, owner: str) -> Path:

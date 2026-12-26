@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { registerSW } from "virtual:pwa-register";
+import { Consent } from "./account/Consent";
 import { ACCOUNTS_URL } from "./account/server";
 import { refreshCredits } from "./account/credits";
 import { own, session, setWelcomed, welcomed } from "./account/space";
@@ -199,6 +200,7 @@ function Notes() {
       {screen === "search" && <SearchView onBack={back} onOpen={(...to) => void openAt(...to)} />}
       {screen === "errors" && <ErrorsView onBack={back} onOpen={(...to) => void openAt(...to)} />}
       {screen === "map" && <MapView focus={mapped} onBack={back} onOpen={(...to) => void openAt(...to)} />}
+      <Consent />
       {settings && <Settings start={settings} onExample={() => void showExample()} onClose={() => setSettings(null)} />}
       {busy && <div className="banner" role="status">{busy}</div>}
       {error && (

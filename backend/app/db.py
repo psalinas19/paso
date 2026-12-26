@@ -208,6 +208,9 @@ class User(SQLModel, table=True):
     blocked: bool = False
     #: Credits each month; null for what the server gives everybody.
     monthly_credits: int | None = None
+    #: Which version of the terms and the privacy notice they agreed to, and when.
+    agreed_to: str = Field(default="", sa_column_kwargs={"server_default": ""})
+    agreed_at: datetime | None = None
     created_at: datetime = Field(default_factory=_now)
 
 
@@ -257,7 +260,10 @@ def make_engine(database_url: str) -> Engine:
     # A paid request holds a connection and takes its credits on a second one: with
     # a limit, enough of them at once would wait for each other forever. The
     # thread pool already bounds how many there can be.
-    return create_engine(database_url, connect_args={"check_same_thread": False}, max_overflow=-1)
+    # Thirty seconds is how long a write waits for another one before giving up.
+    return create_engine(
+        database_url, connect_args={"check_same_thread": False, "timeout": 30}, max_overflow=-1
+    )
 
 
 def migrate(database_url: str) -> None:
