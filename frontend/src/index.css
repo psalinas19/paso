@@ -73,21 +73,24 @@ body {
   touch-action: none;
 }
 
-/* Two screen-sized canvases, drawn at device resolution so ink is always sharp:
-   .ink holds the pages and finished strokes, .overlay the stroke being written,
-   the lasso and the selection. */
+/* Drawn at device resolution so ink is always sharp: .ink holds the pages and
+   finished strokes, on tiles that move with the page; .overlay, as big as the
+   screen, the stroke being written, the lasso and the selection. */
 .ink,
 .overlay {
   position: absolute;
   inset: 0;
-  width: 100%;
-  height: 100%;
   pointer-events: none;
 }
 
 .ink {
-  /* Moved and scaled for a moment during pan and zoom, until it is redrawn. */
   transform-origin: 0 0;
+  /* Moving the page is the work of the graphics chip alone. */
+  will-change: transform;
+}
+
+.ink > canvas {
+  position: absolute;
 }
 
 /* Where you are in the notebook. Never in the way of the pen: it takes no touches. */
@@ -3697,7 +3700,7 @@ dialog[open]::backdrop {
 
 .home,
 .library,
-.canvas-host > canvas {
+.canvas-host > * {
   animation: fade var(--smooth);
 }
 

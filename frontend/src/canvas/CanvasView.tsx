@@ -79,7 +79,7 @@ export function CanvasView({ notebookId, startPageId, openReviewId, split, tips,
   onSplit: () => void;
 }) {
   const hostRef = useRef<HTMLDivElement>(null);
-  const inkRef = useRef<HTMLCanvasElement>(null);
+  const inkRef = useRef<HTMLDivElement>(null);
   const overlayRef = useRef<HTMLCanvasElement>(null);
   const canvas = useRef<NotebookCanvas | null>(null);
 
@@ -484,7 +484,7 @@ export function CanvasView({ notebookId, startPageId, openReviewId, split, tips,
   return (
     <>
       <div ref={hostRef} className="canvas-host">
-        <canvas ref={inkRef} className="ink" />
+        <div ref={inkRef} className="ink" />
         <canvas ref={overlayRef} className="overlay" />
       </div>
       {cells.length > 0 && pageIds && <CellLayer ref={layer} cells={cells} pageIds={pageIds} view={() => canvas.current?.at} readOnly={readOnly} />}

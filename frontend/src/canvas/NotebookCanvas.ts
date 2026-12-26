@@ -18,6 +18,7 @@ import { draggedAngle, drawPhoto, inLasso, inOrder, layered, overCopies, photoAt
 import { landing, shifted, strayInk } from "./landing";
 import { loadPicture, pictureOf } from "./pictures";
 import { BACKGROUND_COLOR, BACKGROUND_LINE_WIDTH, backgroundLines, clampView, fitWidth, PAGE_H, PAGE_W, toPage, viewAtPage, zoomAt, type View, TOP } from "./view";
+import { SPARE_TILES, tileKey, tilesAround, tileSize, type TileAt } from "./tiles";
 
 export type Tool =
   | { kind: "pen" | "highlighter"; color: string; size: number }
@@ -74,6 +75,11 @@ const RUBBER = 0.32, SETTLE_MS = 260;
 /** The marks of a review that just arrived appear one after another: each takes POP ms, STAGGER after the one before. */
 const POP_MS = 320, STAGGER_MS = 110;
 
+/** The version of a tile that must be drawn again. */
+const STALE = -1;
+/** How far the view can be from the scale the ink is drawn at, in the middle of a pinch, before it is drawn again; and how often, in ms. */
+const STRETCH = 2.2, REDRAW_MS = 220;
+
 const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 const easeOut = (t: number) => 1 - (1 - t) ** 3;
 /** Past its size, and back: something that lands. */
@@ -83,6 +89,21 @@ interface Drawn {
   stroke: Stroke;
   path: Path2D;
   box: Box;
+}
+
+/** A piece of the notebook, drawn once at the scale in use. Moving the page moves the pieces; it draws none again. */
+interface Tile extends TileAt {
+  el: HTMLCanvasElement;
+  ctx: CanvasRenderingContext2D;
+  /** What `version` was when it was drawn: another number means it is out of date. */
+  version: number;
+}
+
+/** What there is to draw on a page, from the bottom up. */
+interface Layers {
+  under: Photo[];
+  over: ({ photo: Photo } | { stroke: Drawn })[];
+  marks: PlacedMark[];
 }
 
 interface PageState {
@@ -187,10 +208,14 @@ const keyOf = (mark: Mark) => `${mark.reviewId}/${mark.stepId}`;
 
 const writtenAt = (d: Drawn) => d.stroke.created_at;
 
+/** The outline is worked out the first time it is drawn: a full page that comes into sight must not stop the finger. */
 function makeDrawn(stroke: Stroke): Drawn {
+  let path: Path2D | undefined;
   return {
     stroke,
-    path: inkPath(stroke),
+    get path() {
+      return (path ??= inkPath(stroke));
+    },
     box: boxOf(stroke.points, stroke.size),
   };
 }
@@ -235,8 +260,6 @@ export class NotebookCanvas {
   /** The finger contact in progress, while it could still turn out to be a tap. */
   private tap: { t0: number; lastDown: number; fingers: number; travel: number; origins: Map<number, XY> } | null = null;
   private reviews: Review[] = [];
-  /** The marks on screen as last drawn: what a tap is tested against. */
-  private placed: PlacedMark[] = [];
   private gestures = true;
   private scribbleErase = false;
   private readOnly = false;
@@ -248,15 +271,26 @@ export class NotebookCanvas {
   /** Identifier of the Pencil's touch while it is on the glass, as touch events report it. */
   private stylusId: number | null = null;
   private disposed = false;
-  private ictx: CanvasRenderingContext2D;
   private octx: CanvasRenderingContext2D;
-  private rendered: View = this.view; // the view the ink canvas was last drawn for
+  private tiles = new Map<string, Tile>();
+  /** Tiles nobody needs now, kept to be used again: making a canvas is slow. */
+  private spare: Tile[] = [];
+  /** The scale and the screen density the tiles are drawn for. */
+  private drawnFor = { s: 0, dpr: 0 };
+  private version = 0;
+  /** What each page has on it, worked out once for all its tiles. */
+  private layers = new Map<number, Layers>();
+  private lastRender = 0;
   private renderFrame = 0;
   private renderTimer = 0;
   private renderFallback = 0;
-  private renderCost = 0; // ms the last full render took
-  /** Something besides the view changed since the ink was drawn: sliding what is there is not enough. */
+  private aheadFrame = 0;
+  /** Something besides the view changed since the ink was drawn: every tile is out of date. */
   private dirty = true;
+  /** There is something on the overlay. Clearing an empty one costs as much as clearing a full one. */
+  private overlaid = false;
+  /** Where the surface is in the window, measured when something lands on it. */
+  private frame: { left: number; top: number } | null = null;
   /** What rounding the view to whole points of the screen left out, so that a slow drag loses nothing. */
   private rest: XY = [0, 0];
   /** What a panel covers of the surface, at the right and at the bottom: the page can be brought out from under it. */
@@ -278,14 +312,13 @@ export class NotebookCanvas {
 
   constructor(
     private host: HTMLDivElement,
-    private ink: HTMLCanvasElement,
+    private ink: HTMLDivElement,
     private overlay: HTMLCanvasElement,
     private notebookId: string,
     private events: CanvasEvents,
     /** Open on this page instead of the first one. */
     startPageId?: string,
   ) {
-    this.ictx = ink.getContext("2d")!;
     this.octx = overlay.getContext("2d")!;
     host.addEventListener("pointerdown", this.down);
     host.addEventListener("pointermove", this.move);
@@ -297,7 +330,7 @@ export class NotebookCanvas {
     for (const type of ["touchstart", "touchmove", "touchend", "touchcancel"] as const) {
       host.addEventListener(type, this.stylusTouch, { passive: false });
     }
-    this.sizeCanvases();
+    this.sizeOverlay();
     this.width = host.clientWidth;
     // The surface can change size with the window as it is: two pages side by side.
     this.watcher = new ResizeObserver(this.resize);
@@ -325,6 +358,7 @@ export class NotebookCanvas {
     clearTimeout(this.renderTimer);
     cancelAnimationFrame(this.renderFrame);
     clearTimeout(this.renderFallback);
+    cancelAnimationFrame(this.aheadFrame);
     clearTimeout(this.holdTimer);
     cancelAnimationFrame(this.glideFrame);
     cancelAnimationFrame(this.overlayFrame);
@@ -344,6 +378,9 @@ export class NotebookCanvas {
     this.unfollow();
     this.unwatch.unsubscribe();
     cancelAnimationFrame(this.edgeFrame);
+    // Safari keeps the memory of a canvas for a while unless it is emptied.
+    for (const tile of [...this.tiles.values(), ...this.spare]) this.discard(tile);
+    this.tiles.clear();
   }
 
   // --- commands from the toolbar -------------------------------------------
@@ -375,14 +412,14 @@ export class NotebookCanvas {
 
   /** One frame of the marks that are appearing: only the paper around them is drawn again. */
   private popMarks = () => {
-    const now = performance.now(), dpr = window.devicePixelRatio || 1, still = !this.dirty && this.rendered === this.view;
-    for (const m of this.placed) {
+    const now = performance.now(), { s, dpr } = this.drawnFor, still = !this.dirty && s === this.view.s;
+    for (const m of still ? this.inSight().flatMap((page) => this.layersOf(page).marks) : []) {
       const at = this.born.get(keyOf(m.mark));
-      if (at === undefined || now < at || !still) continue;
-      const [x0, y0] = this.toScreen(m.page, [Math.min(m.box[0], m.anchor[0] - 2 * MARK_RADIUS), Math.min(m.box[1], m.anchor[1] - 2 * MARK_RADIUS)]);
-      const [x1, y1] = this.toScreen(m.page, [Math.max(m.box[2], m.anchor[0] + 2 * MARK_RADIUS), Math.max(m.box[3] + 5, m.anchor[1] + 2 * MARK_RADIUS)]);
-      const x = Math.floor(x0 * dpr), y = Math.floor(y0 * dpr);
-      this.paintArea(x, y, Math.ceil(x1 * dpr) - x, Math.ceil(y1 * dpr) - y);
+      if (at === undefined || now < at) continue;
+      const above = m.page * PITCH, k = s * dpr;
+      const x0 = Math.min(m.box[0], m.anchor[0] - 2 * MARK_RADIUS), y0 = Math.min(m.box[1], m.anchor[1] - 2 * MARK_RADIUS) + above;
+      const x1 = Math.max(m.box[2], m.anchor[0] + 2 * MARK_RADIUS), y1 = Math.max(m.box[3] + 5, m.anchor[1] + 2 * MARK_RADIUS) + above;
+      this.paintArea([Math.floor(x0 * k), Math.floor(y0 * k), Math.ceil(x1 * k), Math.ceil(y1 * k)]);
     }
     for (const [key, at] of this.born) if (still && now > at + POP_MS) this.born.delete(key);
     if (this.born.size) this.bornFrame = requestAnimationFrame(this.popMarks);
@@ -650,8 +687,8 @@ export class NotebookCanvas {
     }
     if (change.pages || this.selection?.items.some((d) => gone.has(d.stroke.id) || incoming.some((s) => s.id === d.stroke.id))) this.select(null);
     this.put(gone, incoming);
+    if (change.pages) this.dirty = true;
     this.applyView(this.view);
-    this.invalidate();
   }
 
   /** Take these strokes off the pages and put those on, in memory. */
@@ -661,9 +698,10 @@ export class NotebookCanvas {
       if (p.gone) for (const id of gone) p.gone.add(id);
       const mine = incoming.filter((s) => s.page_id === p.page.id);
       if (!mine.length && !p.drawn.some((d) => replaced.has(d.stroke.id))) continue;
-      p.drawn = p.drawn.filter((d) => !replaced.has(d.stroke.id)).concat(mine.map(makeDrawn));
+      const added = mine.map(makeDrawn), taken = p.drawn.filter((d) => replaced.has(d.stroke.id));
+      p.drawn = p.drawn.filter((d) => !replaced.has(d.stroke.id)).concat(added);
       p.drawn.sort((a, b) => a.stroke.created_at - b.stroke.created_at); // keep drawing order
-      this.invalidate();
+      this.touch(p, unionBox([...added, ...taken].map((d) => d.box)));
     }
   }
 
@@ -716,7 +754,7 @@ export class NotebookCanvas {
 
   /** Where on screen a mark is now, or null if it is not drawn any more. */
   markPosition(mark: Mark): { x: number; y: number } | null {
-    const placed = this.placed.find((p) => p.mark.reviewId === mark.reviewId && p.mark.stepId === mark.stepId);
+    const placed = this.inSight().flatMap((page) => this.layersOf(page).marks).find((p) => p.mark.reviewId === mark.reviewId && p.mark.stepId === mark.stepId);
     if (!placed) return null;
     const [x, y] = this.toScreen(placed.page, placed.anchor);
     return { x, y };
@@ -776,7 +814,7 @@ export class NotebookCanvas {
     };
     db.pages.add(page).catch(() => this.events.onError("No se pudo guardar la página nueva."));
     this.pages.push({ page, drawn: [], loaded: true });
-    this.invalidate();
+    this.touch(this.pages[this.pages.length - 1]);
     this.reportPage();
     this.tellPages();
   }
@@ -801,20 +839,24 @@ export class NotebookCanvas {
   /** `loose`: past its limits too, for as long as a finger holds it there. */
   private applyView(next: View, loose = false) {
     const dpr = window.devicePixelRatio || 1, { s, tx, ty } = loose ? next : this.clamped(next);
-    // On whole points of the screen: what is drawn can then be slid over, point by point, without losing sharpness.
+    const before = this.view.s;
+    // On whole points of the screen: what is drawn can then be moved, point by point, without losing sharpness.
     this.view = { s, tx: Math.round(tx * dpr) / dpr, ty: Math.round(ty * dpr) / dpr };
     this.rest = [tx - this.view.tx, ty - this.view.ty];
     this.loadVisible();
     this.reportPage();
-    // Follow the finger at once by moving the already-drawn canvas, then redraw the
-    // ink for the new view at full screen resolution: next frame when drawing is
-    // cheap, or as soon as the gesture pauses when the page is very full.
-    const r = this.rendered, k = this.view.s / r.s;
-    this.ink.style.transform = `translate3d(${this.view.tx - r.tx * k}px, ${this.view.ty - r.ty * k}px, 0) scale(${k})`;
-    clearTimeout(this.renderTimer);
-    if (this.renderCost <= 8 || this.canSlide()) this.invalidate(true);
-    else this.renderTimer = window.setTimeout(() => this.invalidate(true), 90);
-    this.drawOverlay();
+    this.moveTiles();
+    // A tile that comes into sight is drawn on the next frame; the rest only move.
+    if (s === this.drawnFor.s || !this.drawnFor.s) this.invalidate(true);
+    else {
+      // In a pinch what is drawn is stretched, and drawn again when the fingers pause:
+      // sooner only if there is paper in sight that was never drawn, or it is too blurred.
+      const k = s / this.drawnFor.s;
+      if ((k > STRETCH || !this.coversView()) && performance.now() - this.lastRender > REDRAW_MS) this.invalidate(true);
+      if (s !== before) clearTimeout(this.renderTimer);
+      if (s !== before || !this.renderTimer) this.renderTimer = window.setTimeout(() => this.invalidate(true), 90);
+    }
+    this.scheduleOverlay();
     this.events.onView?.(this.view);
   }
 
@@ -822,8 +864,8 @@ export class NotebookCanvas {
   private loadVisible() {
     const first = this.pageAt(toPage(this.view, 0, 0)[1]);
     const last = this.pageAt(toPage(this.view, 0, this.host.clientHeight)[1]);
-    // The ones on either side too: their ink is there before they are.
-    for (let i = first - 1; i <= last + 1; i++) {
+    // The ones around them too: their ink is there before they are.
+    for (let i = first - 2; i <= last + 2; i++) {
       const p = this.pages[i];
       if (!p || p.loaded) continue;
       p.loaded = true;
@@ -836,9 +878,9 @@ export class NotebookCanvas {
           const here = new Set(p.drawn.map((d) => d.stroke.id));
           p.drawn.unshift(...strokes.filter((s) => !here.has(s.id) && !p.gone?.has(s.id)).map(makeDrawn));
           p.gone = undefined;
+          this.touch(p);
           this.rescueInk(p);
           this.growIfLastHasInk();
-          this.invalidate();
         },
         () => this.events.onError("No se pudieron cargar los trazos de una página."),
       );
@@ -858,13 +900,12 @@ export class NotebookCanvas {
   /** Ask for a redraw of the ink; many requests in one frame cost one redraw. `moved`: only the view changed. */
   private invalidate(moved = false) {
     if (!moved) this.dirty = true;
-    if (this.renderFrame) return;
+    if (this.renderFrame || this.disposed) return;
     const run = () => {
       cancelAnimationFrame(this.renderFrame);
       clearTimeout(this.renderFallback);
       this.renderFrame = 0;
-      if (this.canSlide()) this.slide();
-      else this.render();
+      this.render();
     };
     this.renderFrame = requestAnimationFrame(run);
     // Browsers pause animation frames for a page that is not being painted; the
@@ -872,86 +913,157 @@ export class NotebookCanvas {
     this.renderFallback = window.setTimeout(run, 100);
   }
 
-  /** Clip to the page and set page coordinates on a screen-sized canvas. */
-  private enterPage(ctx: CanvasRenderingContext2D, index: number) {
-    const dpr = window.devicePixelRatio || 1;
-    const { s, tx, ty } = this.view;
-    ctx.setTransform(dpr * s, 0, 0, dpr * s, dpr * tx, dpr * (ty + index * PITCH * s));
+  /** The ink of a page changed, all of it or what is in `box`: only the tiles that show it are drawn again. */
+  private touch(p: PageState, box?: Box) {
+    const page = this.pages.indexOf(p);
+    if (page < 0) return;
+    this.layers.delete(page);
+    const { s, dpr } = this.drawnFor, k = s * dpr, [w, h] = tileSize(dpr || 1), above = page * PITCH;
+    // A review mark can sit away from the ink it is about.
+    const [x0, y0, x1, y1] = box && !this.reviews.length ? box : [0, 0, PAGE_W, PAGE_H];
+    for (const tile of this.tiles.values()) {
+      const x = tile.col * w, y = tile.row * h;
+      if (x1 * k > x - dpr && x0 * k < x + w + dpr && (y1 + above) * k > y - dpr && (y0 + above) * k < y + h + dpr) tile.version = STALE;
+    }
+    this.invalidate(true);
+  }
+
+  /** Put the tiles where the view says. The only thing done for each movement of a finger, and the graphics chip does it. */
+  private moveTiles() {
+    const { s, tx, ty } = this.view, k = this.drawnFor.s ? s / this.drawnFor.s : 1;
+    this.ink.style.transform = `translate3d(${tx}px, ${ty}px, 0)${k === 1 ? "" : ` scale(${k})`}`;
+  }
+
+  /** The tiles that cover what is in sight, and `margin` more on each side. */
+  private around(margin: number): TileAt[] {
+    const { s, dpr } = this.drawnFor;
+    return tilesAround(this.view, s, dpr, this.host.clientWidth, this.host.clientHeight, this.docHeight, margin);
+  }
+
+  private isFresh = (at: TileAt) => this.tiles.get(tileKey(at))?.version === this.version;
+
+  private coversView() {
+    return this.around(0).every(this.isFresh);
+  }
+
+  /**
+   * Draw what is missing of the visible part of the notebook, straight at screen
+   * resolution: strokes are vectors, so nothing is ever a stretched picture for
+   * longer than a gesture. What is about to come into sight is drawn too, one
+   * tile per frame, so that it is already there when the page gets to it.
+   */
+  private render() {
+    if (this.disposed) return;
+    const dpr = window.devicePixelRatio || 1, { s } = this.view;
+    const rescaled = s !== this.drawnFor.s || dpr !== this.drawnFor.dpr;
+    if (this.dirty || rescaled) {
+      this.version += 1;
+      this.dirty = false;
+      this.layers.clear();
+    }
+    if (rescaled) {
+      clearTimeout(this.renderTimer);
+      this.renderTimer = 0;
+      if (dpr !== this.drawnFor.dpr) for (const tile of this.spare.splice(0)) this.discard(tile);
+      for (const tile of this.tiles.values()) dpr === this.drawnFor.dpr ? this.spare.push(tile) : this.discard(tile);
+      this.tiles.clear();
+      this.drawnFor = { s, dpr };
+      this.moveTiles();
+    }
+    if (this.pages.length) {
+      const keep = new Set(this.around(2).map(tileKey));
+      for (const [key, tile] of this.tiles) {
+        if (keep.has(key)) continue;
+        this.tiles.delete(key);
+        this.spare.push(tile);
+      }
+      for (const at of this.around(0)) if (!this.isFresh(at)) this.drawTile(at);
+      if (!this.aheadFrame) this.aheadFrame = requestAnimationFrame(this.drawAhead);
+    }
+    for (const tile of this.spare) tile.el.style.display = "none";
+    for (const tile of this.spare.splice(SPARE_TILES)) this.discard(tile);
+    this.lastRender = performance.now();
+  }
+
+  private drawAhead = () => {
+    this.aheadFrame = 0;
+    // Not while the pen writes: that frame is for the ink. In a pinch, what is around changes size before it is seen.
+    if (this.current || this.dirty || this.view.s !== this.drawnFor.s) return;
+    const next = this.around(1).filter((at) => !this.isFresh(at));
+    if (next.length) this.drawTile(next[0]);
+    if (next.length > 1) this.aheadFrame = requestAnimationFrame(this.drawAhead);
+  };
+
+  private discard(tile: Tile) {
+    tile.el.width = tile.el.height = 0;
+    tile.el.remove();
+  }
+
+  /** Draw one tile, on the canvas it had, on one that is not in use or on a new one. */
+  private drawTile(at: TileAt) {
+    const key = tileKey(at), { dpr } = this.drawnFor, [w, h] = tileSize(dpr);
+    let tile = this.tiles.get(key) ?? this.spare.pop();
+    if (!tile) {
+      const el = document.createElement("canvas");
+      // One point more than its place: stretched in a pinch, two tiles side by side would show a line between them.
+      el.width = w + 1;
+      el.height = h + 1;
+      el.style.width = `${el.width / dpr}px`;
+      el.style.height = `${el.height / dpr}px`;
+      this.ink.append(el);
+      tile = { ...at, el, ctx: el.getContext("2d")!, version: 0 };
+    }
+    Object.assign(tile, at, { version: this.version });
+    tile.el.style.left = `${(at.col * w) / dpr}px`;
+    tile.el.style.top = `${(at.row * h) / dpr}px`;
+    tile.el.style.display = "";
+    this.tiles.set(key, tile);
+    this.paintTile(tile, [0, 0, w + 1, h + 1]);
+  }
+
+  /** Clip to the page and set page coordinates on a tile. */
+  private enterPage({ ctx, col, row }: Tile, index: number) {
+    const { s, dpr } = this.drawnFor, [w, h] = tileSize(dpr);
+    ctx.setTransform(dpr * s, 0, 0, dpr * s, -col * w, dpr * index * PITCH * s - row * h);
     ctx.save();
     ctx.beginPath();
     ctx.rect(0, 0, PAGE_W, PAGE_H);
     ctx.clip();
   }
 
-  /**
-   * Draw the visible part of the notebook straight at screen resolution. Strokes
-   * are vectors, so this is what keeps ink sharp at any zoom: nothing is ever a
-   * stretched picture for longer than a gesture.
-   */
-  private render() {
-    const started = performance.now();
-    this.dirty = false;
-    this.placeMarks();
-    this.paintArea(0, 0, this.ink.width, this.ink.height);
-    this.rendered = this.view;
-    this.ink.style.transform = "";
-    this.renderCost = performance.now() - started;
-  }
-
-  /** Whether the ink on screen is the right one, only not in its place. */
-  private canSlide(): boolean {
-    const r = this.rendered, v = this.view, dpr = window.devicePixelRatio || 1;
-    return !this.dirty && v.s === r.s && Math.abs(v.tx - r.tx) * dpr < this.ink.width && Math.abs(v.ty - r.ty) * dpr < this.ink.height;
-  }
-
-  /**
-   * The page moved and nothing else: slide what is drawn, and draw only the
-   * strip that came into sight. What it costs does not depend on how much is
-   * written, so a full page follows the finger as closely as a blank one.
-   */
-  private slide() {
-    const ctx = this.ictx, dpr = window.devicePixelRatio || 1, { width: w, height: h } = this.ink;
-    const dx = Math.round((this.view.tx - this.rendered.tx) * dpr), dy = Math.round((this.view.ty - this.rendered.ty) * dpr);
-    if (dx || dy) {
-      this.placeMarks();
-      ctx.setTransform(1, 0, 0, 1, 0, 0);
-      ctx.globalCompositeOperation = "copy";
-      ctx.drawImage(this.ink, dx, dy);
-      ctx.globalCompositeOperation = "source-over";
-      if (dy) this.paintArea(0, dy > 0 ? 0 : h + dy, w, Math.abs(dy));
-      if (dx) this.paintArea(dx > 0 ? 0 : w + dx, 0, Math.abs(dx), h);
+  /** Draw again one rectangle of the notebook, given in points of the screen from its start, on the tiles that have it. */
+  private paintArea([x0, y0, x1, y1]: Box) {
+    const [w, h] = tileSize(this.drawnFor.dpr);
+    for (const tile of this.tiles.values()) {
+      const left = Math.max(0, x0 - tile.col * w), top = Math.max(0, y0 - tile.row * h);
+      const right = Math.min(w + 1, x1 - tile.col * w), bottom = Math.min(h + 1, y1 - tile.row * h);
+      if (tile.version === this.version && right > left && bottom > top) this.paintTile(tile, [left, top, right, bottom]);
     }
-    this.rendered = this.view;
-    this.ink.style.transform = "";
-    // Where a strip met what was there, the edge of a stroke can be a shade off. Once still, all of it is drawn once.
-    clearTimeout(this.renderTimer);
-    this.renderTimer = window.setTimeout(() => !this.current && !this.touches.size && this.invalidate(), 200);
   }
 
-  /** Draw one rectangle of the surface, given in points of the screen, over whatever was there. */
-  private paintArea(left: number, top: number, width: number, height: number) {
-    const ctx = this.ictx, dpr = window.devicePixelRatio || 1;
+  /** Draw one rectangle of a tile, given in its own points, over whatever was there. */
+  private paintTile(tile: Tile, [left, top, right, bottom]: Box) {
+    const { ctx, col, row } = tile, { s, dpr } = this.drawnFor, k = s * dpr, [w, h] = tileSize(dpr);
     ctx.save();
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.beginPath();
-    ctx.rect(left, top, width, height);
+    ctx.rect(left, top, right - left, bottom - top);
     ctx.clip();
-    ctx.clearRect(left, top, width, height);
+    ctx.clearRect(left, top, right - left, bottom - top);
     // A point more on each side, for what only touches the edge.
-    const [x0, y0] = toPage(this.view, left / dpr - 1, top / dpr - 1);
-    const [x1, y1] = toPage(this.view, (left + width) / dpr + 1, (top + height) / dpr + 1);
+    const x0 = (col * w + left - dpr) / k, y0 = (row * h + top - dpr) / k;
+    const x1 = (col * w + right + dpr) / k, y1 = (row * h + bottom + dpr) / k;
     // Asked to draw before the pages have been read from the database (the
     // reviews can arrive first): there is nothing to draw yet.
-    for (let i = Math.max(0, this.pageAt(y0)); this.pages.length && i <= this.pageAt(y1); i++) {
-      const p = this.pages[i];
-      const above = i * PITCH;
-      this.enterPage(ctx, i);
+    for (let i = this.pageAt(y0); this.pages.length && i <= this.pageAt(y1); i++) {
+      const { page } = this.pages[i], above = i * PITCH;
+      this.enterPage(tile, i);
       ctx.fillStyle = "#fff";
       ctx.fillRect(0, 0, PAGE_W, PAGE_H);
-      drawBackground(ctx, p.page.background, this.view.s);
-      const picture = p.page.asset_id && pictureOf(p.page.asset_id, () => !this.disposed && this.invalidate());
+      drawBackground(ctx, page.background, s);
+      const picture = page.asset_id && pictureOf(page.asset_id, () => !this.disposed && this.invalidate());
       if (picture) ctx.drawImage(picture, 0, 0, PAGE_W, PAGE_H);
-      const { under, over } = layered(this.photosOn(i).filter((photo) => !this.hidden.has(photo.id)), p.drawn, writtenAt);
+      const { under, over, marks } = this.layersOf(i);
       this.drawPhotos(ctx, under);
       for (const item of over) {
         if ("photo" in item) {
@@ -959,42 +1071,65 @@ export class NotebookCanvas {
           continue;
         }
         const d = item.stroke;
-        // Skip strokes outside: zoomed in, or sliding, most of the page is not drawn.
+        // Skip strokes outside: most of the page is not on this tile.
         if (d.box[2] < x0 || d.box[0] > x1 || d.box[3] < y0 - above || d.box[1] > y1 - above) continue;
         if (!this.hidden.has(d.stroke.id)) paint(ctx, d.path, d.stroke.color, d.stroke.tool);
       }
-      for (const m of this.placed) if (m.page === i) drawMark(ctx, m, this.grown(m.mark));
+      for (const m of marks) drawMark(ctx, m, this.grown(m.mark));
       ctx.restore();
     }
     ctx.restore();
   }
 
+  /** Add one stroke to the tiles it crosses, without drawing anything else again. */
+  private addInk(page: number, d: Drawn) {
+    const { s, dpr } = this.drawnFor, k = s * dpr, [w, h] = tileSize(dpr), above = page * PITCH;
+    this.layers.delete(page);
+    for (const tile of this.tiles.values()) {
+      const x = tile.col * w, y = tile.row * h;
+      if (tile.version !== this.version || d.box[2] * k < x - dpr || d.box[0] * k > x + w + dpr) continue;
+      if ((d.box[3] + above) * k < y - dpr || (d.box[1] + above) * k > y + h + dpr) continue;
+      this.enterPage(tile, page);
+      paint(tile.ctx, d.path, d.stroke.color, d.stroke.tool);
+      tile.ctx.restore();
+    }
+  }
+
+  /** The pages of which something is on screen. */
+  private inSight(): number[] {
+    if (!this.pages.length) return [];
+    const first = this.pageAt(toPage(this.view, 0, 0)[1]), last = this.pageAt(toPage(this.view, 0, this.host.clientHeight)[1]);
+    return Array.from({ length: last - first + 1 }, (_, i) => first + i);
+  }
+
   /**
-   * The review marks of the pages in sight. Each is placed from the strokes it
-   * belongs to as they are now, so it follows them when they are moved, to
-   * another page too, and disappears with them when they are erased.
+   * What a page has on it. Its review marks are placed from the strokes they
+   * belong to as they are now, so they follow them when they are moved, to
+   * another page too, and disappear with them when they are erased.
    */
-  private placeMarks() {
-    this.placed = [];
-    if (!this.reviews.length || !this.pages.length) return;
-    const last = this.pageAt(toPage(this.view, 0, this.host.clientHeight)[1]);
-    for (let index = this.pageAt(toPage(this.view, 0, 0)[1]); index <= last; index++) {
-      const p = this.pages[index];
-      if (!p.loaded) continue;
+  private layersOf(index: number): Layers {
+    const known = this.layers.get(index);
+    if (known) return known;
+    const p = this.pages[index], marks: PlacedMark[] = [];
+    if (this.reviews.length && p.loaded) {
       const ink = new Map(p.drawn.map((d) => [d.stroke.id, d]));
       for (const mark of marksFor(this.reviews, (id) => ink.has(id))) {
         const box = unionBox(mark.strokeIds.map((id) => ink.get(id)!.box));
-        this.placed.push({ mark, page: index, anchor: markAnchor(box, !mark.stepId, PAGE_W), box });
+        marks.push({ mark, page: index, anchor: markAnchor(box, !mark.stepId, PAGE_W), box });
       }
     }
+    const made = { ...layered(this.photosOn(index).filter((photo) => !this.hidden.has(photo.id)), p.drawn, writtenAt), marks };
+    this.layers.set(index, made);
+    return made;
   }
 
   /** The mark under a point of the screen, with a finger-sized target. */
   private markUnder(at: XY): PlacedMark | undefined {
     const [x, docY] = toPage(this.view, ...at);
+    if (!this.pages.length) return undefined;
     const page = this.pageAt(docY);
     const reach = Math.max(MARK_RADIUS, 18 / this.view.s);
-    return markAt(this.placed.filter((m) => m.page === page), x, docY - page * PITCH, reach);
+    return markAt(this.layersOf(page).marks, x, docY - page * PITCH, reach);
   }
 
   private openMark(placed: PlacedMark) {
@@ -1002,16 +1137,14 @@ export class NotebookCanvas {
     this.events.onMark(placed.mark, x, y);
   }
 
-  private sizeCanvases() {
-    const dpr = window.devicePixelRatio || 1;
-    for (const c of [this.ink, this.overlay]) {
-      c.width = Math.round(this.host.clientWidth * dpr);
-      c.height = Math.round(this.host.clientHeight * dpr);
-      // Exactly one point drawn for each point of the screen. Filling a box half a
-      // point larger, the browser would stretch the picture and soften all of it.
-      c.style.width = `${c.width / dpr}px`;
-      c.style.height = `${c.height / dpr}px`;
-    }
+  private sizeOverlay() {
+    const dpr = window.devicePixelRatio || 1, c = this.overlay;
+    c.width = Math.round(this.host.clientWidth * dpr);
+    c.height = Math.round(this.host.clientHeight * dpr);
+    // Exactly one point drawn for each point of the screen. Filling a box half a
+    // point larger, the browser would stretch the picture and soften all of it.
+    c.style.width = `${c.width / dpr}px`;
+    c.style.height = `${c.height / dpr}px`;
   }
 
   /**
@@ -1045,6 +1178,10 @@ export class NotebookCanvas {
     // Drawing now makes any frame that was waiting redundant.
     cancelAnimationFrame(this.overlayFrame);
     this.overlayFrame = 0;
+    // Moving the page with nothing selected: there is nothing here to draw or to clear.
+    const needed = !!this.current || !!this.selection;
+    if (!needed && !this.overlaid) return;
+    this.overlaid = needed;
     const ctx = this.octx;
     const dpr = window.devicePixelRatio || 1;
     const { s, tx, ty } = this.view;
@@ -1196,8 +1333,9 @@ export class NotebookCanvas {
   // --- input ---------------------------------------------------------------
 
   private pos(e: { clientX: number; clientY: number }): XY {
-    const r = this.host.getBoundingClientRect();
-    return [e.clientX - r.left, e.clientY - r.top];
+    // Measured once per gesture: asking on every event makes the browser lay the page out again each time.
+    const { left, top } = (this.frame ??= this.host.getBoundingClientRect());
+    return [e.clientX - left, e.clientY - top];
   }
 
   /** Pointer position in the coordinates of page `page`. */
@@ -1239,6 +1377,7 @@ export class NotebookCanvas {
   }
 
   private down = (e: PointerEvent) => {
+    this.frame = null;
     if (e.pointerType === "touch" && !this.fingerGrabs(e)) {
       // Palm rejection: a touch landing while the pen works, or right after, is ignored
       // (it never enters `touches`, so its moves do nothing).
@@ -1464,7 +1603,6 @@ export class NotebookCanvas {
     const r = ERASER_RADIUS / this.view.s;
     // Sample the path so a fast swipe does not jump over thin strokes.
     const steps = Math.max(1, Math.ceil(Math.hypot(to[0] - c.last[0], to[1] - c.last[1]) / r));
-    const touched = new Set<PageState>();
     for (let i = 1; i <= steps; i++) {
       const x = c.last[0] + ((to[0] - c.last[0]) * i) / steps;
       const docY = c.last[1] + ((to[1] - c.last[1]) * i) / steps;
@@ -1475,9 +1613,8 @@ export class NotebookCanvas {
       if (!hit.length) continue;
       p.drawn = p.drawn.filter((d) => !hit.includes(d));
       c.removed.push(...hit.map((d) => d.stroke));
-      touched.add(p);
+      this.touch(p, unionBox(hit.map((d) => d.box)));
     }
-    if (touched.size) this.invalidate();
     c.last = to;
     c.at = this.pos(e);
   }
@@ -1548,6 +1685,7 @@ export class NotebookCanvas {
     this.conclude(c, lift);
     for (const change of this.waiting.splice(0)) this.receive(change);
     this.refreshPhotos();
+    this.invalidate(true); // the tiles that waited for the pen to lift
   }
 
   private conclude(c: Current, lift: PointerEvent | null) {
@@ -1592,11 +1730,11 @@ export class NotebookCanvas {
       // Fast path: paint just this stroke instead of redrawing the page.
       const d = makeDrawn(stroke);
       p.drawn.push(d);
-      if (this.rendered === this.view && !this.renderFrame) {
-        this.enterPage(this.ictx, c.page);
-        paint(this.ictx, d.path, stroke.color, stroke.tool);
-        this.ictx.restore();
-      } else this.render(); // now, not on the next frame: the line would blink as it leaves the overlay
+      // Now, not on the next frame: the line would blink as it leaves the overlay.
+      if (this.dirty || this.renderFrame || this.view.s !== this.drawnFor.s) {
+        this.layers.delete(c.page);
+        this.render();
+      } else this.addInk(c.page, d);
       this.growIfLastHasInk();
       db.strokes
         .add(stroke)
@@ -1689,6 +1827,7 @@ export class NotebookCanvas {
   private wheel = (e: WheelEvent) => {
     e.preventDefault();
     this.stopGlide();
+    this.frame = null;
     const [x, y] = this.pos(e);
     this.applyView(
       e.ctrlKey
@@ -1701,14 +1840,15 @@ export class NotebookCanvas {
 
   private resize = () => {
     const { clientWidth: width, clientHeight: height } = this.host;
-    if (!width || !height || (this.ink.width === Math.round(width * (window.devicePixelRatio || 1)) && this.overlay.height === Math.round(height * (window.devicePixelRatio || 1)))) return;
+    if (!width || !height || (this.overlay.width === Math.round(width * (window.devicePixelRatio || 1)) && this.overlay.height === Math.round(height * (window.devicePixelRatio || 1)))) return;
     // A page that filled the old width fills the new one, on the same spot of the notebook.
     const fitted = Math.abs(this.view.s / fitWidth(this.width, height).s - 1) < 0.02;
     this.width = width;
-    this.sizeCanvases();
+    this.sizeOverlay();
     const s = fitted ? fitWidth(width, height).s : this.view.s;
     this.stopGlide(); // it was going somewhere of another size
     this.applyView({ s, tx: this.view.tx, ty: TOP + ((this.view.ty - TOP) * s) / this.view.s });
-    this.render(); // at once: resizing a canvas empties it
+    this.drawOverlay(); // at once: resizing a canvas empties it
+    this.render();
   };
 }

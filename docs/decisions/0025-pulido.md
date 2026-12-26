@@ -22,7 +22,7 @@ El usuario pidió que la app se sienta lo más cuidada, fluida y ordenada posibl
 
 **La hoja empieza bajo la barra** (`TOP` en `view.ts`) y siempre cuelga de arriba: agregar páginas no la mueve.
 
-**Al desplazar, el lienzo se copia sobre sí mismo** y solo se pinta la franja que entra. La vista se ajusta a píxeles enteros para no perder nitidez y, 200 ms después de quedarse quieta, se redibuja completa: el resultado es idéntico punto por punto a dibujarla entera.
+**La hoja se dibuja en mosaicos, como un mapa** (`canvas/tiles.ts`). Cada mosaico se dibuja una vez, a la resolución de la pantalla; al mover la hoja solo se desplaza el conjunto, sin pintar nada. Los que están por entrar se dibujan antes, uno por cuadro y nunca mientras se escribe. Al pellizcar se estira lo que hay y se redibuja cuando los dedos se detienen. Escribir, borrar o deshacer solo toca los mosaicos donde está esa tinta.
 
 **Todo lo que entra, sale** (`Leaving`): 180 ms para irse. Con «Reducir movimiento» del iPad, casi nada se mueve.
 
@@ -36,6 +36,8 @@ El usuario pidió que la app se sienta lo más cuidada, fluida y ordenada posibl
 
 Con el procesador frenado 4 veces, la primera pintura bajó de unos 410 a unos 230 ms. **Abrir la app completa, la biblioteca y un cuaderno tarda lo mismo que antes**, y desplazar una hoja llena mejora poco en estas mediciones (cuadro del percentil 95: de 83–133 a 67–83 ms). Es un navegador sin tarjeta gráfica: lo que valga en el iPad se ve ahí.
 
-Copiar el lienzo sobre sí mismo no se ha visto en Safari. Si al desplazar quedan restos, `canSlide` puede devolver siempre `false` y se dibuja como antes.
+**La primera versión se equivocó aquí** (2026-12-26): al desplazar, copiaba el lienzo entero sobre sí mismo y pintaba solo la franja nueva. En el navegador de escritorio salía bien; en el iPad casi no se podía mover la hoja. Con una hoja llena, esa versión movía 3.4 millones de puntos por cuadro; los mosaicos, entre 0.02 y 0.08, y el cuadro del percentil 95 al arrastrar baja de 83 a 33–50 ms con el procesador frenado 4 veces. El resultado es idéntico punto por punto a dibujarla entera. **Falta confirmarlo en el iPad.**
+
+Los mosaicos ocupan unos 25 MB a lo ancho de la hoja y unos 90 MB al zoom máximo.
 
 No hay modo oscuro (ADR 0019).
