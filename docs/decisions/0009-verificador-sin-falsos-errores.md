@@ -69,3 +69,13 @@ Al agregar las dos materias que faltaban del SPEC §1, 17 desarrollos correctos 
 **Lo que se ganó además:** si la función está en la hoja, la iteración de Newton-Raphson y la de punto fijo se recalculan. Solo pueden confirmar: un valor que no coincide puede ser de otro método. La tolerancia ahí es más estrecha que la del redondeo a mano, porque cerca de la convergencia cualquier valor «se parece» al anterior.
 
 **Lo que se perdió:** una cuenta mal hecha guardada en un nombre sin número (`I_T = 2.75`, luego `I_T = 3.75`) y escrita como iteración queda «no verificable». Como ecuación se sigue detectando.
+
+## Ampliación (2026-12-26): un renglón que se sigue sin ser igual
+
+Al preparar unos ejercicios de demostración, `s + 3 = A(s+2) + B(s+1)` salió con ✕ después de `(s+3)/((s+1)(s+2)) = A/(s+1) + B/(s+2)`. Era general: dos ecuaciones solo contaban como la misma si una era la otra multiplicada por un **número**. Sondeando 32 pasos correctos aparecieron tres familias, todas cotidianas:
+
+- **Quitar denominadores.** Multiplicar o dividir por algo que ya está en un denominador, o por `e^x`, no cambia la ecuación (`_clears_denominators`). Un factor que no sale de ahí no se perdona.
+- **La constante que cambia de valor y conserva el nombre.** `ln y = x² + C → y = C·e^{x²}`. Se comparan las familias de curvas (`renames_constant`); `y = e^{x²} + C` es otra familia y sigue siendo error. Solo cuenta como correcto si `C` salió de integrar: si está en el enunciado puede ser una capacitancia, y entonces queda «sin comprobar».
+- **Elevar al cuadrado, sacar logaritmo, escribir tan como sen/cos.** Se despeja la incógnita del renglón anterior y se prueba en el nuevo (`follows`). Solo confirma.
+
+**Lo que se ganó además:** el signo equivocado al terminar una integración por partes (`x·eˣ − ∫eˣ dx → x·eˣ + eˣ + C`) quedaba «sin comprobar» porque el renglón trae una `C` nueva. Ahora se derivan los dos y se detecta.

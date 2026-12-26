@@ -161,6 +161,28 @@ def as_difference(eq: Any) -> Any:
     return eq
 
 
+def _clears_denominators(before: Any, after: Any, ratio: Any) -> bool:
+    """Whether two equations differ by a factor that both of them allow.
+
+    (s + 3)/((s + 1)*(s + 2)) = A/(s + 1) + B/(s + 2) becomes
+    s + 3 = A*(s + 2) + B*(s + 1): multiplied by something that is not a number
+    and still the same equation, because where the factor is zero the first line
+    was not defined. The other way round too, and with e**x, which is never
+    zero. A factor that comes out of nowhere is not allowed: from
+    x*(x - 1) = 0 to x - 1 = 0 a solution was lost.
+    """
+    put, taken = sympy.fraction(sympy.together(ratio))
+
+    def poles_of(side: Any, factors: Any) -> bool:
+        denominator = sympy.fraction(sympy.together(side))[1]
+        return all(
+            isinstance(factor, sympy.exp) or sympy.cancel(denominator / factor).is_polynomial()
+            for factor, _ in sympy.factor_list(factors)[1]
+        )
+
+    return poles_of(before, taken) and poles_of(after, put)
+
+
 def equation_equivalence(a: Any, b: Any, subject: SubjectConfig) -> Judgement:
     """Same solution set, or (lhs - rhs) proportional by a nonzero factor."""
     da, db = as_difference(a), as_difference(b)
@@ -183,12 +205,108 @@ def equation_equivalence(a: Any, b: Any, subject: SubjectConfig) -> Judgement:
                     "proportional",
                     f"la misma ecuación multiplicada por {ratio}",
                 )
+            if _clears_denominators(da, db, ratio):
+                return Judgement(
+                    Outcome.EQUIVALENT,
+                    "proportional",
+                    "es la misma ecuación, multiplicada o dividida por un denominador",
+                )
         except Exception:  # noqa: BLE001
             pass
 
     if direct.outcome is Outcome.DIFFERENT:
         return Judgement(Outcome.DIFFERENT, direct.method, direct.detail)
     return Judgement(Outcome.INCONCLUSIVE, "equation", direct.detail)
+
+
+def _solved_for(difference: Any, name: Any) -> list[Any]:
+    try:
+        return [r for r in sympy.solve(difference, name) if isinstance(r, sympy.Expr)]
+    except Exception:  # noqa: BLE001 - one SymPy cannot solve says nothing about the student
+        return []
+
+
+def _as_plain(parent: Any, current: Any) -> tuple[Any, Any] | None:
+    """Two equations as differences in plain symbols: y(x) stands as a name."""
+    if not isinstance(parent, sympy.Equality) or not isinstance(current, sympy.Equality):
+        return None
+    before, after = as_difference(parent), as_difference(current)
+    if before.atoms(*UNEVALUATED) or after.atoms(*UNEVALUATED):
+        return None
+    functions = before.atoms(AppliedUndef) | after.atoms(AppliedUndef)
+    plain = {f: sympy.Dummy(f.func.__name__) for f in functions}
+    return before.subs(plain), after.subs(plain)
+
+
+def follows(parent: Any, current: Any) -> bool:
+    """Whether whatever makes `parent` true makes `current` true.
+
+    Squaring both sides, taking a logarithm or writing tan as sin/cos give
+    equations that are neither the same expression nor a multiple of it, and
+    they are right: x is still the same x. So the unknown is worked out from
+    the first and put into the second. Can only confirm.
+    """
+    both = _as_plain(parent, current)
+    if both is None:
+        return False
+    before, after = both
+    rng = random.Random(0)
+    for unknown in sorted(before.free_symbols, key=lambda s: (before.count(s), s.name))[:3]:
+        others = sorted(
+            (before.free_symbols | after.free_symbols) - {unknown}, key=lambda s: s.name
+        )
+        roots = _solved_for(before, unknown)
+        held = 0
+        for _ in range(NUMERIC_SAMPLES if others else 1):
+            # Positive: 1/x, log(x) and sqrt(x) then mean what the student meant.
+            point = {s: sympy.Float(rng.uniform(0.5, 5.0)) for s in others}
+            for root in roots:
+                try:
+                    value = complex(root.subs(point).evalf())
+                    if abs(value.imag) > 1e-9:
+                        continue
+                    sides = after.subs(unknown, sympy.Float(value.real, 30)).subs(point)
+                    gap = abs(complex(sides.evalf()))
+                except (TypeError, ValueError, ZeroDivisionError):
+                    continue
+                if not gap <= 1e-6 * max(1.0, abs(value)):
+                    return False
+                held += 1
+        if held >= (3 if others else 1):
+            return True
+    return False
+
+
+def renames_constant(parent: Any, current: Any, constant: Any) -> bool:
+    """Whether two equations are the same family of curves with another C.
+
+    log(y) = x**2 + C becomes y = C*exp(x**2): the second C is e to the first,
+    and everybody calls it C again. Solved for the constant, each side is a
+    function whose level curves are the solutions; the families are the same
+    when their gradients are parallel. y = exp(x**2) + C is another family.
+    """
+    both = _as_plain(parent, current)
+    if both is None:
+        return False
+    levels = [_solved_for(side, constant) for side in both]
+    if not all(levels):
+        return False
+    first, second = levels[0][0], levels[1][0]
+    variables = sorted(first.free_symbols | second.free_symbols, key=lambda s: s.name)
+    if len(variables) < 2:
+        return False  # one variable alone: any two would look like the same family
+    try:
+        slopes = [[sympy.diff(level, v) for v in variables] for level in (first, second)]
+        if any(all(sympy.simplify(d) == 0 for d in row) for row in slopes):
+            return False
+        minors = [
+            sympy.simplify(slopes[0][i] * slopes[1][j] - slopes[0][j] * slopes[1][i])
+            for i in range(len(variables))
+            for j in range(i)
+        ]
+    except Exception:  # noqa: BLE001
+        return False
+    return all(m == 0 or _sample_numerically(m).is_equivalent for m in minors)
 
 
 def satisfies(candidate: Any, equation: Any, subject: SubjectConfig) -> Judgement:

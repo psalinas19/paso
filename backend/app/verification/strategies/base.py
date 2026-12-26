@@ -22,7 +22,9 @@ from app.verification.equivalence import (
     as_difference,
     equation_equivalence,
     expr_equivalence,
+    follows,
     names,
+    renames_constant,
     satisfies,
     specializes,
 )
@@ -545,6 +547,47 @@ def laplace_judgement(parent: Any, current: Any, subject: SubjectConfig) -> Judg
     return None
 
 
+_CONSTANT = re.compile(r"[CK]_?\d*")
+
+
+def reread(step: Step, ctx: VerifyContext, parent: Any, current: Any) -> Judgement | None:
+    """Two ways for a line to follow from the one before without being equal to it."""
+    if follows(parent, current):
+        return Judgement(Outcome.EQUIVALENT, "follows", "se sigue del paso anterior")
+
+    if not (isinstance(parent, sympy.Equality) and isinstance(current, sympy.Equality)):
+        return None
+    for constant in sorted(parent.free_symbols & current.free_symbols, key=lambda s: s.name):
+        if not _CONSTANT.fullmatch(constant.name):
+            continue
+        if not renames_constant(parent, current, constant):
+            continue
+        # C is also a capacitance. It is a constant of integration if it was not
+        # in the statement and something was integrated on the way.
+        earlier = [(e, ctx.parsed_of(e.id)) for e in preceding(step, ctx)]
+        stated = any(
+            e.relation is StepRelation.GIVEN and constant.name in names(p) for e, p in earlier
+        )
+        integrated = any(
+            isinstance(item, sympy.Basic) and item.atoms(sympy.Integral, sympy.Derivative)
+            for _, p in earlier
+            for item in _items(p)
+        )
+        if stated or not integrated:
+            return Judgement(
+                Outcome.INCONCLUSIVE,
+                "constant",
+                f"solo coincide si {constant.name} es una constante cualquiera, "
+                "y la hoja no dice de dónde sale",
+            )
+        return Judgement(
+            Outcome.EQUIVALENT,
+            "constant",
+            f"coincide, llamando {constant.name} a la nueva constante",
+        )
+    return None
+
+
 #: Verdicts of "these two are not the same statement". A mismatch found this
 #: way is only an error if the two steps were talking about the same things.
 _COMPARISONS = frozenset(
@@ -665,7 +708,7 @@ class KindStrategy:
 
         before, after = names(parent), names(current)
         brought_in = sorted(after - before)
-        if brought_in:
+        if brought_in and verdict.method != "integration-constant":
             return doubt(
                 f"el paso usa {', '.join(brought_in)}, que no aparece en el paso del que sale"
             )
@@ -773,6 +816,8 @@ class KindStrategy:
                     "No es una equivalencia, pero sí satisface el paso anterior: "
                     "se leyó como un caso particular.",
                 )
+        if verdict.outcome is Outcome.DIFFERENT:
+            verdict = reread(step, ctx, parent, current) or verdict
         if verdict.outcome is Outcome.DIFFERENT:
             verdict = self.settle(step, ctx, parents, parent, current, verdict)
         return from_judgement(step, verdict, context)

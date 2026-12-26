@@ -120,7 +120,35 @@ def integration_constant_judgement(parent: Any, current: Any) -> Judgement | Non
             f"coincide, con la constante de integración {name}.",
         )
 
+    if _wrong_antiderivative(parent, current, evaluated, delta, introduced, integrated_over):
+        return Judgement(
+            Outcome.DIFFERENT,
+            "integration-constant",
+            "al derivar este renglón no se recupera lo que se estaba integrando.",
+        )
     return None
+
+
+def _wrong_antiderivative(
+    parent: Any, current: Any, evaluated: Any, delta: Any, introduced: Any, integrated_over: Any
+) -> bool:
+    """`x*exp(x) + exp(x) + C` after `x*exp(x) - Integral(exp(x), x)`.
+
+    What is left over depends on the variable, so no constant makes up for it.
+    Compared by their derivatives: two antiderivatives can look nothing alike
+    and differ in a number. Only when all that the line brings in is the
+    constant, added and nothing else.
+    """
+    if isinstance(parent, sympy.Equality) or isinstance(current, sympy.Equality):
+        return False
+    if not introduced or len(integrated_over) != 1 or evaluated.has(sympy.Piecewise):
+        return False
+    if any(not sympy.diff(delta, name).is_number for name in introduced):
+        return False
+    slope = sympy.diff(delta, *integrated_over)
+    if slope.free_symbols - parent.free_symbols:
+        return False
+    return expr_equivalence(slope, sympy.Integer(0), None).outcome is Outcome.DIFFERENT
 
 
 class ExpressionStrategy(KindStrategy):

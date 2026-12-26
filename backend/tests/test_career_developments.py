@@ -319,6 +319,92 @@ CORRECT = {
             st("s7", "Eq(f(t), -exp(-t) + 3*exp(-2*t))", K.EQUATION, R.RESULT, ["s6"]),
         ],
     ),
+    "Fracciones parciales: quitar denominadores": (
+        "ed",
+        [
+            st("s1", "Eq(Y(s), (s + 3)/((s + 1)*(s + 2)))", K.EQUATION, R.GIVEN),
+            st(
+                "s2",
+                "Eq((s + 3)/((s + 1)*(s + 2)), A/(s + 1) + B/(s + 2))",
+                K.EQUATION,
+                R.ASSERTION,
+            ),
+            st("s3", "Eq(s + 3, A*(s + 2) + B*(s + 1))", K.EQUATION, R.EQUIVALENT, ["s2"]),
+            st("s4", "Eq(A, 2)", K.EQUATION, R.EQUIVALENT, ["s3"]),
+            st("s5", "Eq(B, -1)", K.EQUATION, R.EQUIVALENT, ["s3"]),
+        ],
+    ),
+    "Fracciones parciales: raiz repetida": (
+        "general",
+        [
+            st(
+                "s1",
+                "Eq((s + 5)/(s*(s + 1)**2), A/s + B/(s + 1) + D/(s + 1)**2)",
+                K.EQUATION,
+                R.ASSERTION,
+            ),
+            st(
+                "s2",
+                "Eq(s + 5, A*(s + 1)**2 + B*s*(s + 1) + D*s)",
+                K.EQUATION,
+                R.EQUIVALENT,
+                ["s1"],
+            ),
+        ],
+    ),
+    "Quitar denominadores con la incognita abajo": (
+        "general",
+        [
+            st("s1", "Eq(3/x + 2/(x + 1), 1)", K.EQUATION, R.GIVEN),
+            st("s2", "Eq(3*(x + 1) + 2*x, x*(x + 1))", K.EQUATION, R.EQUIVALENT, ["s1"]),
+        ],
+    ),
+    "Separable: la constante cambia de valor y conserva el nombre": (
+        "ed",
+        [
+            st("s1", "Eq(Derivative(y(x), x), 2*x*y(x))", K.ODE, R.GIVEN),
+            st("s2", "Eq(Integral(1/y, y), Integral(2*x, x))", K.EQUATION, R.EQUIVALENT, ["s1"]),
+            st("s3", "Eq(log(y), x**2 + C)", K.EQUATION, R.EQUIVALENT, ["s2"]),
+            st("s4", "Eq(y, C*exp(x**2))", K.EQUATION, R.EQUIVALENT, ["s3"]),
+        ],
+    ),
+    "Separable: multiplicar la constante por dos": (
+        "ed",
+        [
+            st("s1", "Eq(Derivative(y(x), x), x/y(x))", K.ODE, R.GIVEN),
+            st("s2", "Eq(Integral(y, y), Integral(x, x))", K.EQUATION, R.EQUIVALENT, ["s1"]),
+            st("s3", "Eq(y**2/2, x**2/2 + C)", K.EQUATION, R.EQUIVALENT, ["s2"]),
+            st("s4", "Eq(y**2, x**2 + C)", K.EQUATION, R.EQUIVALENT, ["s3"]),
+        ],
+    ),
+    "Elevar al cuadrado los dos lados": (
+        "general",
+        [
+            st("s1", "Eq(sqrt(x + 3), x - 3)", K.EQUATION, R.GIVEN),
+            st("s2", "Eq(x + 3, (x - 3)**2)", K.EQUATION, R.EQUIVALENT, ["s1"]),
+        ],
+    ),
+    "Logaritmo de los dos lados": (
+        "general",
+        [
+            st("s1", "Eq(2**x, 8)", K.EQUATION, R.GIVEN),
+            st("s2", "Eq(x*log(2), log(8))", K.EQUATION, R.EQUIVALENT, ["s1"]),
+        ],
+    ),
+    "Tangente como seno entre coseno": (
+        "general",
+        [
+            st("s1", "Eq(tan(x), 1)", K.EQUATION, R.GIVEN),
+            st("s2", "Eq(sin(x), cos(x))", K.EQUATION, R.EQUIVALENT, ["s1"]),
+        ],
+    ),
+    "Dos primitivas que difieren en un numero": (
+        "general",
+        [
+            st("s1", "Integral(2*sin(x)*cos(x), x)", K.EXPRESSION, R.GIVEN),
+            st("s2", "-cos(x)**2 + C", K.EXPRESSION, R.EQUIVALENT, ["s1"]),
+        ],
+    ),
     "Respuesta al escalon (no es par de transformadas)": (
         "general",
         [
@@ -403,6 +489,46 @@ WRONG = {
             st("s1", "Eq(LaplaceTransform(sin(2*t), t, s), s/(s**2 + 4))", K.EQUATION, R.ASSERTION),
         ],
         "s1",
+    ),
+    "Fracciones parciales: denominadores cruzados": (
+        "ed",
+        [
+            st(
+                "s1",
+                "Eq((s + 3)/((s + 1)*(s + 2)), A/(s + 1) + B/(s + 2))",
+                K.EQUATION,
+                R.ASSERTION,
+            ),
+            st("s2", "Eq(s + 3, A*(s + 1) + B*(s + 2))", K.EQUATION, R.EQUIVALENT, ["s1"]),
+        ],
+        "s2",
+    ),
+    "Separable: la constante que debia multiplicar": (
+        "ed",
+        [
+            st("s1", "Eq(Derivative(y(x), x), 2*x*y(x))", K.ODE, R.GIVEN),
+            st("s2", "Eq(Integral(1/y, y), Integral(2*x, x))", K.EQUATION, R.EQUIVALENT, ["s1"]),
+            st("s3", "Eq(log(y), x**2 + C)", K.EQUATION, R.EQUIVALENT, ["s2"]),
+            st("s4", "Eq(y, exp(x**2) + C)", K.EQUATION, R.EQUIVALENT, ["s3"]),
+        ],
+        "s4",
+    ),
+    "Elevar al cuadrado termino a termino": (
+        "general",
+        [
+            st("s1", "Eq(sqrt(x + 3), x - 3)", K.EQUATION, R.GIVEN),
+            st("s2", "Eq(x + 3, x**2 - 9)", K.EQUATION, R.EQUIVALENT, ["s1"]),
+        ],
+        "s2",
+    ),
+    "Por partes: signo de la ultima integral": (
+        "general",
+        [
+            st("s1", "Integral(x*exp(x), x)", K.EXPRESSION, R.GIVEN),
+            st("s2", "x*exp(x) - Integral(exp(x), x)", K.EXPRESSION, R.EQUIVALENT, ["s1"]),
+            st("s3", "x*exp(x) + exp(x) + C", K.EXPRESSION, R.RESULT, ["s2"]),
+        ],
+        "s3",
     ),
     "Fracciones parciales: coeficiente mal": (
         "general",
@@ -518,3 +644,12 @@ def test_every_subject_has_what_the_error_bank_and_the_tutor_need(slug):
     ids = [e.id for e in subject.error_types]
     assert ids and len(ids) == len(set(ids)) and all(e.description for e in subject.error_types)
     assert slug == "general" or (subject.topics and subject.tutor_notes)
+
+
+def test_a_capacitance_is_not_taken_for_a_constant_of_integration():
+    """Doubling it by mistake must not read as "another C"."""
+    steps = [
+        st("s1", "Eq(q, C*V)", K.EQUATION, R.GIVEN),
+        st("s2", "Eq(q, 2*C*V)", K.EQUATION, R.EQUIVALENT, ["s1"]),
+    ]
+    assert run(load_subject("circuitos1"), steps).by_id()["s2"].status is not S.CORRECT
