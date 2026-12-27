@@ -347,6 +347,11 @@ def _ready(settings: Settings) -> int:
     checks = [
         (settings.accounts_enabled, "Cuentas encendidas", "falta ACCOUNTS_ENABLED=true"),
         (bool(settings.anthropic_api_key), "Clave de Anthropic", "falta ANTHROPIC_API_KEY"),
+        (
+            "/" not in settings.anthropic_model + settings.anthropic_model_chat,
+            "El modelo es el que dice el aviso de privacidad",
+            "el aviso dice Anthropic: usa un modelo suyo o cambia el aviso",
+        ),
         (smtp_mailer(settings), "Servicio de correo", "faltan SMTP_HOST y MAIL_FROM"),
         (settings.backup_enabled, "Respaldo diario", "falta BACKUP_ENABLED=true"),
         (settings.backup_remote, "Copia fuera del servidor", "falta BACKUP_REMOTE"),

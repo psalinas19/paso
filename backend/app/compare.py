@@ -3,6 +3,7 @@
     python -m app.compare                               # today's model against Haiku 5.5
     python -m app.compare --limit 5 --effort medium
     python -m app.compare --models claude-haiku-5-5 --from <respaldo.tar.gz>
+    python -m app.compare --models openai/gpt-6-luna deepseek/deepseek-v4.1-flash   # OpenRouter
 
 Each saved review is read again by each model and compared with the steps as
 they stand, corrections included. It is a first look, not the test bank: a
@@ -27,13 +28,13 @@ from sqlmodel import Session, col
 
 from app.backup import BackupError
 from app.case import image_of, reviews, usable
-from app.cli_common import MissingApiKeyError, build_provider
+from app.cli_common import MissingApiKeyError, build_provider, prices_of
 from app.config import Settings, get_settings
 from app.db import Check, current_steps
 from app.evaluation.cases import TruthStep
 from app.evaluation.scoring import align
-from app.llm.anthropic_provider import MAX_OUTPUT_TOKENS
 from app.llm.base import LLMProvider, ProviderError
+from app.llm.structured import MAX_OUTPUT_TOKENS
 from app.llm.usage import UnknownModelPriceError, estimate_cost
 from app.recognition.service import recognize
 from app.schemas import Step, VerificationStatus
@@ -105,8 +106,10 @@ def compare_one(
     ]
 
 
-def most_it_can_cost(models: list[str], reviews: int) -> float:
-    return reviews * sum(estimate_cost(m, MOST_INPUT_TOKENS, MAX_OUTPUT_TOKENS) for m in models)
+def most_it_can_cost(models: list[str], calls: int, input_tokens: int = MOST_INPUT_TOKENS) -> float:
+    prices = prices_of(models)
+    each = (estimate_cost(m, input_tokens, MAX_OUTPUT_TOKENS, prices=prices) for m in models)
+    return calls * sum(each)
 
 
 def render(console: Console, tallies: dict[str, Tally]) -> None:
@@ -169,7 +172,7 @@ def run(db: Session, images: Path, args: argparse.Namespace, settings: Settings)
     most = most_it_can_cost(models, len(checks))
     console.print(
         f"{len(checks)} revisiones × {', '.join(models)}. "
-        f"Se cobra a tu cuenta de Anthropic: a lo más {most:.2f} USD, normalmente mucho menos."
+        f"Se cobra a tu cuenta: a lo más unos {most:.2f} USD, normalmente mucho menos."
     )
     if not args.yes and input("¿Sigo? (s/n) ").strip().lower() not in ("s", "si", "sí"):
         console.print("No se gastó nada.")
@@ -197,7 +200,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         with reviews(args.archive) as (db, images):
             return run(db, images, args, get_settings())
-    except (MissingApiKeyError, BackupError, UnknownModelPriceError) as exc:
+    except (MissingApiKeyError, BackupError, ProviderError, UnknownModelPriceError) as exc:
         Console().print(f"[red]{escape(str(exc))}[/red]")
         return 2
 

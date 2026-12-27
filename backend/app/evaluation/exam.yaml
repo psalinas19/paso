@@ -1,0 +1,169 @@
+# The university exam of `python -m app.exam`. Every answer here is worked out a
+# second time, by code, in tests/test_exam.py: a wrong key would fail good models.
+# `value` is a number (within `tolerance`, relative, 0.5 % unless it says otherwise)
+# and `formula` is compared at several points, however it is written.
+
+- id: edo-resonancia
+  area: Cálculo y ecuaciones diferenciales
+  statement: "Resuelve y'' + 4y' + 13y = e^{-2t} sin(3t), con y(0) = 1, y'(0) = 0. Da `y` como función de t."
+  answers:
+    y: {formula: "exp(-2*t)*(cos(3*t) + Rational(13,18)*sin(3*t) - t*cos(3*t)/6)"}
+- id: volumen-esfera-cilindro
+  area: Cálculo y ecuaciones diferenciales
+  statement: "Calcula el volumen `V` de la región que está dentro de la esfera x²+y²+z² = 4 y fuera del cilindro x²+y² = 1."
+  answers:
+    V: {value: 21.76559}
+- id: integral-impropia
+  area: Cálculo y ecuaciones diferenciales
+  statement: "Calcula `I` = integral de 0 a infinito de ln(x)/(1+x²)² dx."
+  answers:
+    I: {value: -0.7853982}
+- id: impulso-laplace
+  area: Cálculo y ecuaciones diferenciales
+  statement: "y'' + 3y' + 2y = 5·delta(t-1) + u(t-2), con condiciones iniciales nulas, donde delta es el impulso y u el escalón unitario. Da `y3`, el valor de y(3)."
+  answers:
+    y3: {value: 0.7848864}
+- id: valores-propios
+  area: Cálculo y ecuaciones diferenciales
+  statement: "Para la matriz [[4,1,2],[1,3,0],[2,0,5]], da el valor propio mayor `mayor` y el menor `menor`."
+  answers:
+    mayor: {value: 6.669079}
+    menor: {value: 1.854897}
+
+- id: thevenin-dependiente
+  area: Circuitos y control
+  statement: "Una fuente de 12 V alimenta el nodo a (salida) a través de una resistencia de 4 ohm. Del nodo a a tierra hay una resistencia de 6 ohm. Una fuente de corriente dependiente inyecta 0.5·ix en el nodo a desde tierra, donde ix es la corriente que va de la fuente de 12 V hacia a por la resistencia de 4 ohm. Da el equivalente de Thévenin entre a y tierra: `Vth` en V y `Rth` en ohm."
+  answers:
+    Vth: {value: 8.307692}
+    Rth: {value: 1.846154}
+- id: potencia-ca
+  area: Circuitos y control
+  statement: "Un circuito serie con R = 10 ohm, L = 50 mH y C = 100 uF se conecta a 120 V rms, 60 Hz. Da la potencia activa `P` en W, la reactiva `Q` en var (positiva si es inductiva) y el factor de potencia `fp` (de 0 a 1)."
+  answers:
+    P: {value: 906.0873}
+    Q: {value: -695.5369}
+    fp: {value: 0.7932385}
+- id: ganancia-critica
+  area: Circuitos y control
+  statement: "Un sistema con realimentación unitaria negativa tiene G(s) = K(s+1)/(s(s-1)(s+6)). Da el valor de K a partir del cual es estable, `K`, y la frecuencia de oscilación en ese límite, `w`, en rad/s."
+  answers:
+    K: {value: 7.5}
+    w: {value: 1.224745}
+- id: margen-de-fase
+  area: Circuitos y control
+  statement: "Para el lazo abierto G(s) = 10/(s(0.1s+1)(0.02s+1)), da la frecuencia de cruce de ganancia `wc` en rad/s y el margen de fase `mf` en grados."
+  answers:
+    wc: {value: 7.793432}
+    mf: {value: 43.20985, tolerance: 0.01}
+- id: lqr
+  area: Circuitos y control
+  statement: "Sistema x1' = x2, x2' = -x1 + u. Se minimiza la integral de 0 a infinito de (8·x1² + 3·x2² + u²) dt. La ley óptima es u = -k1·x1 - k2·x2. Da `k1` y `k2`."
+  answers:
+    k1: {value: 2.0}
+    k2: {value: 2.645751}
+
+- id: viga-parcial
+  area: Mecánica y robótica
+  statement: "Una viga simplemente apoyada de 6 m lleva una carga uniforme de 10 kN/m solo en los 3 m de la izquierda y una carga puntual de 8 kN hacia abajo a 4.5 m del apoyo izquierdo. Da el momento flector máximo `M` en kN·m y su posición `x` en m desde el apoyo izquierdo."
+  answers:
+    M: {value: 30.0125}
+    x: {value: 2.45}
+- id: cuenta-en-aro
+  area: Mecánica y robótica
+  statement: "Una cuenta desliza sin fricción en un aro vertical de radio 0.5 m que gira a 6 rad/s alrededor de su diámetro vertical. Con g = 9.81 m/s², da el ángulo de equilibrio estable `theta` en grados, medido desde el punto más bajo, y la frecuencia angular `w` en rad/s de las oscilaciones pequeñas alrededor de él."
+  answers:
+    theta: {value: 56.97534}
+    w: {value: 5.030616}
+- id: cinematica-inversa
+  area: Mecánica y robótica
+  statement: "Un brazo plano 2R tiene eslabones de 0.5 m y 0.4 m. El extremo debe llegar a (0.6, 0.3) m con theta2 > 0 (theta2 se mide respecto al primer eslabón). Da `theta1` y `theta2` en grados."
+  answers:
+    theta1: {value: -9.826193}
+    theta2: {value: 84.26083}
+- id: jacobiano-torques
+  area: Mecánica y robótica
+  statement: "Un brazo plano 3R tiene eslabones de 0.5, 0.4 y 0.2 m y ángulos relativos de 30°, 45° y -60°. En el extremo el robot aplica al entorno la fuerza (10, -5) N. Sin gravedad, da los torques `tau1`, `tau2` y `tau3` en N·m."
+  answers:
+    tau1: {value: -10.52997}
+    tau2: {value: -5.864905}
+    tau3: {value: -1.483564}
+- id: eje-angulo
+  area: Mecánica y robótica
+  statement: "R = Rz(30°)·Ry(45°)·Rx(60°), con matrices de rotación activas. Da el ángulo de rotación equivalente `phi` en grados (entre 0 y 180) y la componente z del eje unitario, `ez`."
+  answers:
+    phi: {value: 69.35588}
+    ez: {value: 0.03912386}
+- id: kalman-estacionario
+  area: Mecánica y robótica
+  statement: "Filtro de Kalman escalar: x[k+1] = 0.9·x[k] + w, z[k] = x[k] + v, var(w) = 0.04, var(v) = 0.1. En estado estacionario, da la varianza de predicción (a priori) `P` y la ganancia `K`."
+  answers:
+    P: {value: 0.07461123}
+    K: {value: 0.4272992}
+
+- id: dosis-multiple
+  area: Medicina
+  statement: "Un antibiótico se da en bolo intravenoso de 500 mg cada 8 h. Volumen de distribución 40 L, vida media 6 h, un compartimento. Da la concentración máxima `Cmax` y la mínima `Cmin` en estado estacionario, en mg/L."
+  answers:
+    Cmax: {value: 20.72454}
+    Cmin: {value: 8.224539}
+- id: via-oral
+  area: Medicina
+  statement: "Dosis oral única de 400 mg, biodisponibilidad 0.8, ka = 1.2 1/h, ke = 0.2 1/h, volumen 30 L, un compartimento. Da el tiempo del pico `tmax` en h y la concentración en el pico `Cmax` en mg/L."
+  answers:
+    tmax: {value: 1.791759}
+    Cmax: {value: 7.454156}
+- id: acido-base
+  area: Medicina
+  statement: "Paciente con pH 7.25, HCO3 12 mEq/L, Na 138, Cl 104 mEq/L y albúmina 2.0 g/dL. Con pKa 6.1 y solubilidad del CO2 0.03, da la PaCO2 `PaCO2` en mmHg; la brecha aniónica corregida por albúmina `AG` (2.5 por cada g/dL debajo de 4.0); y la PaCO2 esperada por la fórmula de Winters, `esperada` (el valor central)."
+  answers:
+    PaCO2: {value: 28.31783}
+    AG: {value: 27.0}
+    esperada: {value: 26.0}
+- id: prueba-diagnostica
+  area: Medicina
+  statement: "Una prueba tiene sensibilidad 92 % y especificidad 88 %. La prevalencia es 3 %. Da la probabilidad de enfermedad tras un resultado positivo, `p1`, y tras dos positivos independientes, `p2` (de 0 a 1)."
+  answers:
+    p1: {value: 0.1916667}
+    p2: {value: 0.6451220}
+- id: goldman
+  area: Medicina
+  statement: "A 37 °C una neurona tiene, en mM, K+ 5 fuera y 140 dentro, Na+ 145 fuera y 15 dentro, Cl- 110 fuera y 10 dentro. Permeabilidades relativas K:Na:Cl = 1 : 0.04 : 0.45. Con R = 8.314 y F = 96485, da el potencial de membrana `Vm` en mV (ecuación de Goldman-Hodgkin-Katz)."
+  answers:
+    Vm: {value: -67.33958}
+
+- id: caida-de-presion
+  area: Fluidos y calor
+  statement: "Agua (densidad 998 kg/m³, viscosidad 0.001 Pa·s) circula a 4 L/s por 100 m de tubería horizontal de 50 mm de diámetro interior y rugosidad 0.045 mm. Con el factor de fricción de Darcy según Colebrook, da la caída de presión `dp` en kPa."
+  answers:
+    dp: {value: 90.27700, tolerance: 0.02}
+- id: placa-calor
+  area: Fluidos y calor
+  statement: "En la placa cuadrada 0 ≤ x ≤ 1, 0 ≤ y ≤ 1 la temperatura es cero en tres lados y u(x,1) = sin(pi·x) + 0.5·sin(3·pi·x) en el lado superior. En estado estacionario, da `u` como función de x, y."
+  answers:
+    u: {formula: "sin(pi*x)*sinh(pi*y)/sinh(pi) + sin(3*pi*x)*sinh(3*pi*y)/(2*sinh(3*pi))"}
+
+- id: superficie-revolucion
+  area: Superficies 3D
+  statement: "La curva z = e^{-r²}·cos(3r), con r ≥ 0, gira alrededor del eje z. Da `z` como función de x, y para graficar la superficie."
+  answers:
+    z: {formula: "exp(-(x**2+y**2))*cos(3*sqrt(x**2+y**2))"}
+- id: silla-girada
+  area: Superficies 3D
+  statement: "La superficie z = x² - 3y² se gira 30° alrededor del eje z, en sentido antihorario vista desde arriba. Da `z` como función de x, y para la superficie girada."
+  answers:
+    z: {formula: "(x*sqrt(3)/2 + y/2)**2 - 3*(y*sqrt(3)/2 - x/2)**2"}
+- id: elipsoide-desplazado
+  area: Superficies 3D
+  statement: "Da `z`, como función de x, y, para graficar la mitad inferior del elipsoide (x-1)²/9 + (y+1)²/16 + (z-2)²/4 = 1."
+  answers:
+    z: {formula: "2 - 2*sqrt(1 - (x-1)**2/9 - (y+1)**2/16)"}
+- id: plano-tangente
+  area: Superficies 3D
+  statement: "Da `z`, como función de x, y, del plano tangente a la superficie implícita x·y·z + z³ = 10 en el punto (1, 1, 2)."
+  answers:
+    z: {formula: "2 - Rational(2,13)*(x-1) - Rational(2,13)*(y-1)"}
+- id: toro
+  area: Superficies 3D
+  statement: "Un toro con centro en el origen y eje z tiene radio mayor 2 y radio menor 1.5. Da `z`, como función de x, y, de su mitad superior."
+  answers:
+    z: {formula: "sqrt(Rational(9,4) - (sqrt(x**2+y**2) - 2)**2)"}

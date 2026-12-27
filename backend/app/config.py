@@ -29,7 +29,10 @@ class Settings(BaseSettings):
     )
 
     anthropic_api_key: str = ""
+    #: A name with a slash, like `openai/gpt-6-luna`, is a model of another company
+    #: and goes through OpenRouter with the key below.
     anthropic_model: str = "claude-sonnet-5-5"
+    openrouter_api_key: str = ""
     #: How hard the model thinks before answering: low, medium, high, xhigh or
     #: max. Empty leaves the API default (high). Lower is faster and cheaper;
     #: whether reading and explanations stay as good has to be measured with

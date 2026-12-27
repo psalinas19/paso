@@ -8,7 +8,9 @@ from rich.text import Text
 
 from app.config import Settings
 from app.llm.anthropic_provider import AnthropicProvider
-from app.llm.base import LLMProvider
+from app.llm.openrouter import OpenRouterProvider, catalog, is_openrouter
+from app.llm.structured import StructuredProvider
+from app.llm.usage import ModelPrice, UnknownModelPriceError, load_pricing
 from app.schemas import RecognitionResult, Step, VerificationResult, VerificationStatus
 
 STATUS_MARK = {
@@ -22,19 +24,54 @@ class MissingApiKeyError(RuntimeError):
     pass
 
 
-def build_provider(settings: Settings, effort: str | None = None) -> LLMProvider:
+def build_provider(settings: Settings, effort: str | None = None) -> StructuredProvider:
     """`effort` overrides ANTHROPIC_EFFORT for this provider; None keeps the setting."""
+    model = settings.anthropic_model
+    chat_model = settings.anthropic_model_chat.strip() or None
+    effort = (effort or settings.anthropic_effort).strip().lower() or None
+    if chat_model and is_openrouter(chat_model) != is_openrouter(model):
+        raise MissingApiKeyError(
+            "ANTHROPIC_MODEL y ANTHROPIC_MODEL_CHAT tienen que ser los dos de Anthropic "
+            "o los dos de OpenRouter (con «/» en el nombre)."
+        )
+    if is_openrouter(model):
+        if settings.accounts_enabled:
+            # The privacy notice names Anthropic and promises nobody trains on it.
+            raise MissingApiKeyError(
+                "Este servidor tiene cuentas y su aviso de privacidad dice que las hojas "
+                "van a Anthropic. Cambia el aviso antes de usar un modelo de otra empresa."
+            )
+        if not settings.openrouter_api_key:
+            raise MissingApiKeyError(
+                f"Falta OPENROUTER_API_KEY en backend/.env para usar {model}. "
+                "La clave se crea en openrouter.ai, sección Keys."
+            )
+        return OpenRouterProvider(model, settings.openrouter_api_key, effort, chat_model)
     if not settings.anthropic_api_key:
         raise MissingApiKeyError(
             "Falta ANTHROPIC_API_KEY. Copia backend/.env.example a backend/.env y "
             "pon tu clave, o inicia sesión con `ant auth login`."
         )
     return AnthropicProvider(
-        model=settings.anthropic_model,
+        model=model,
         api_key=settings.anthropic_api_key,
-        effort=(effort or settings.anthropic_effort).strip().lower() or None,
-        chat_model=settings.anthropic_model_chat.strip() or None,
+        effort=effort,
+        chat_model=chat_model,
     )
+
+
+def prices_of(models: list[str]) -> dict[str, ModelPrice]:
+    """What each model charges. OpenRouter's are read today; ours are in pricing.yaml."""
+    known = load_pricing()
+    if any(is_openrouter(model) for model in models):
+        known |= {name: offer.price for name, offer in catalog().items()}
+    for model in models:
+        if model not in known:
+            company = model.split("/")[0] + "/"
+            close = [name for name in known if is_openrouter(model) and name.startswith(company)]
+            hint = f" De esa empresa hay: {', '.join(sorted(close)[:12])}." if close else ""
+            raise UnknownModelPriceError(f"No conozco el precio de «{model}».{hint}")
+    return {model: known[model] for model in models}
 
 
 def _short(text: str, limit: int) -> str:

@@ -14,6 +14,7 @@ py -3.12 -m uv run python -m app.poc <img> --materia ED
 py -3.12 -m uv run python -m app.eval [--no-llm] [--case <id>] [--positions]
 py -3.12 -m uv run python -m app.case [--from <respaldo.tar.gz>] list | show <revisión> | drafts | new <revisión> --id <caso> | confirm <caso>...
 py -3.12 -m uv run python -m app.compare [--limit 15] [--models <modelo>...] [--from <respaldo.tar.gz>]   # otro modelo sobre las revisiones guardadas; gasta
+py -3.12 -m uv run python -m app.exam [--free] [--times 3] [--models <modelo>...]   # examen universitario calificado por código; gasta
 py -3.12 -m uv run python -m uvicorn app.api.main:app --port 8000   # API HTTP
 py -3.12 -m uv run python -m app.backup create | list | fetch [nombre] | restore <archivo> [--force]
 py -3.12 -m uv run python -m app.accounts invite <correo>... | list | code | signout | block | unblock <correo>
@@ -47,12 +48,13 @@ Fase 2, entregas 2a y 2b construidas ([ADR 0007](docs/decisions/0007-fase2-api.m
 app/schemas.py            contratos Pydantic; el resto cuelga de aquí
 app/subjects/             una materia = un YAML (SPEC 12.5)
 app/llm/                  proveedor de IA detrás de LLMProvider (SPEC 12.3)
+app/llm/openrouter.py     modelos de otras empresas (nombre con «/»)
 app/recognition/          imagen -> pasos
 app/verification/         pasos -> estados, registro de estrategias
 app/tutor/                pasos + verificación -> corrección de un paso, pista, explicación, solución, chat, ejercicios de repaso
 app/prompts/              un archivo por prompt; su hash es la versión
 app/evaluation/           métricas del banco de pruebas; borradores de casos
-app/poc.py, app/eval.py, app/case.py, app/compare.py   los CLIs
+app/poc.py, app/eval.py, app/case.py, app/compare.py, app/exam.py   los CLIs
 app/api/main.py           API HTTP: token, límite de gasto, persistencia; envuelve lo anterior
 app/api/errors.py         banco de errores: rutas y lo que sigue a una corrección
 app/api/practice.py       modo repaso: generar la ronda, calificar intentos, racha, modo examen
@@ -125,6 +127,7 @@ frontend/ios/                 proyecto de Xcode generado por Capacitor; PencilPl
 | [0023](docs/decisions/0023-la-app-con-cuentas.md) | La app con cuentas: una base por cuenta, notas escritas antes de entrar, ejemplo, devoluciones |
 | [0024](docs/decisions/0024-privacidad-y-servidor.md) | Permiso antes de la IA, borrar también de los respaldos, varios verificadores, revisión de seguridad, servidor de estudiantes |
 | [0025](docs/decisions/0025-pulido.md) | Pulido: barra que no cambia, paneles que hacen lugar, hoja en mosaicos, movimiento, carga por partes |
+| [0026](docs/decisions/0026-otros-modelos.md) | Modelos de otras empresas por OpenRouter; examen universitario que califica el código |
 
 ## Reglas que no son obvias en el código
 
@@ -233,6 +236,7 @@ frontend/ios/                 proyecto de Xcode generado por Capacitor; PencilPl
 85. **`waitlist/` es otro sitio, con correos de gente.** Lo que promete su aviso está en el código ([guía](docs/lista-de-espera.md)): se cambian juntos. `src/worker.js` solo exporta el `default`; cualquier otra cosa impide que Cloudflare lo arranque, y las pruebas de Node no lo notan solas. El nombre de quien responde vive en `responsable.json`, nunca en git.
 
 86. **`app.compare` orienta, `app.eval` decide.** Compara contra lo que quedó guardado, que casi siempre leyó el modelo de hoy: le da ventaja y no prueba quién leyó bien.
+87. **La clave de `evaluation/exam.yaml` se calcula, no se escribe de memoria**: un problema nuevo entra también en `tests/test_exam.py`, resuelto por otro camino. Con cuentas encendidas, `build_provider` rechaza un modelo de otra empresa porque el aviso de privacidad nombra a Anthropic: se cambia primero el aviso.
 
 ## Idioma
 
