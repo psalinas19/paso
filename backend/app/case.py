@@ -85,14 +85,14 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _usable():
+def usable():
     """My own reviews, and those of an account whose owner said they may be used."""
     shared = select(Report.check_id).where(Report.share == True)  # noqa: E712
     return select(Check).where(or_(Check.owner_id == OWNER, col(Check.id).in_(shared)))
 
 
 def _find(db: Session, prefix: str) -> Check:
-    matches = db.exec(_usable().where(col(Check.id).startswith(prefix.lower()))).all()
+    matches = db.exec(usable().where(col(Check.id).startswith(prefix.lower()))).all()
     if not matches:
         raise DraftError(f"No hay ninguna revisión cuyo id empiece con '{prefix}'.")
     if len(matches) > 1:
@@ -101,7 +101,7 @@ def _find(db: Session, prefix: str) -> Check:
 
 
 def cmd_list(console: Console, db: Session) -> int:
-    checks = db.exec(_usable().order_by(col(Check.created_at).desc())).all()
+    checks = db.exec(usable().order_by(col(Check.created_at).desc())).all()
     if not checks:
         console.print("[yellow]Todavía no hay revisiones guardadas.[/yellow]")
         return 1
@@ -156,16 +156,21 @@ def cmd_show(db: Session, args: argparse.Namespace) -> int:
     return 0
 
 
+def image_of(check: Check, images: Path) -> Path:
+    """The stored path is the one of the machine that made the review; elsewhere
+    only the file's name still means something."""
+    image = Path(check.image_path)
+    if image.is_file():
+        return image
+    return folder_for(images, check.owner_id) / PureWindowsPath(check.image_path).name
+
+
 def _write(
     db: Session, check: Check, case_id: str, cases_dir: Path, images: Path, **meta: str
 ) -> tuple[Path, list[Step]]:
     """Draft one case from a stored review."""
     steps, corrected = current_steps(check)
-    # The stored path is the one of the machine that made the review; elsewhere
-    # only the file's name still means something.
-    image = Path(check.image_path)
-    if not image.is_file():
-        image = folder_for(images, check.owner_id) / PureWindowsPath(check.image_path).name
+    image = image_of(check, images)
     saved = db.exec(select(ErrorEntry).where(ErrorEntry.check_id == check.id)).all()
     recognition = RecognitionResult.model_validate_json(check.steps_json)
     notes = (
@@ -194,7 +199,7 @@ def cmd_drafts(
     """One draft per review not in the bank yet, and a page to read them on."""
     cases_dir.mkdir(parents=True, exist_ok=True)
     existing = [p.read_text(encoding="utf-8") for p in cases_dir.glob("*/meta.yaml")]
-    checks = db.exec(_usable().order_by(col(Check.created_at).desc())).all()
+    checks = db.exec(usable().order_by(col(Check.created_at).desc())).all()
     made = 0
     for check in checks:
         if made >= args.limit:
@@ -313,7 +318,7 @@ def _confirm(console: Console, case_id: str, cases_dir: Path) -> int:
 
 
 @contextlib.contextmanager
-def _reviews(archive: Path | None) -> Iterator[tuple[Session, Path]]:
+def reviews(archive: Path | None) -> Iterator[tuple[Session, Path]]:
     """The stored reviews and the folder of their images: this computer's, or
     the ones inside a backup, opened in a folder that is gone afterwards."""
     # Windows can keep a file busy a moment longer; that is no reason to fail.
@@ -341,7 +346,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.command == "confirm":
             return cmd_confirm(console, args, cases_dir)
-        with _reviews(args.archive) as (db, images):
+        with reviews(args.archive) as (db, images):
             if args.command == "list":
                 return cmd_list(console, db)
             if args.command == "show":

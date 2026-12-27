@@ -13,6 +13,7 @@ py -3.12 -m uv run ruff check . ; py -3.12 -m uv run ruff format .
 py -3.12 -m uv run python -m app.poc <img> --materia ED
 py -3.12 -m uv run python -m app.eval [--no-llm] [--case <id>] [--positions]
 py -3.12 -m uv run python -m app.case [--from <respaldo.tar.gz>] list | show <revisión> | drafts | new <revisión> --id <caso> | confirm <caso>...
+py -3.12 -m uv run python -m app.compare [--limit 15] [--models <modelo>...] [--from <respaldo.tar.gz>]   # otro modelo sobre las revisiones guardadas; gasta
 py -3.12 -m uv run python -m uvicorn app.api.main:app --port 8000   # API HTTP
 py -3.12 -m uv run python -m app.backup create | list | fetch [nombre] | restore <archivo> [--force]
 py -3.12 -m uv run python -m app.accounts invite <correo>... | list | code | signout | block | unblock <correo>
@@ -51,7 +52,7 @@ app/verification/         pasos -> estados, registro de estrategias
 app/tutor/                pasos + verificación -> corrección de un paso, pista, explicación, solución, chat, ejercicios de repaso
 app/prompts/              un archivo por prompt; su hash es la versión
 app/evaluation/           métricas del banco de pruebas; borradores de casos
-app/poc.py, app/eval.py, app/case.py   los CLIs
+app/poc.py, app/eval.py, app/case.py, app/compare.py   los CLIs
 app/api/main.py           API HTTP: token, límite de gasto, persistencia; envuelve lo anterior
 app/api/errors.py         banco de errores: rutas y lo que sigue a una corrección
 app/api/practice.py       modo repaso: generar la ronda, calificar intentos, racha, modo examen
@@ -230,6 +231,8 @@ frontend/ios/                 proyecto de Xcode generado por Capacitor; PencilPl
 84. **Una pantalla o tarjeta que no hace falta para escribir se importa con `part()`.** Un `import` normal en cualquier otro archivo la regresa al arranque (el build avisa con `INEFFECTIVE_DYNAMIC_IMPORT`).
 
 85. **`waitlist/` es otro sitio, con correos de gente.** Lo que promete su aviso está en el código ([guía](docs/lista-de-espera.md)): se cambian juntos. `src/worker.js` solo exporta el `default`; cualquier otra cosa impide que Cloudflare lo arranque, y las pruebas de Node no lo notan solas. El nombre de quien responde vive en `responsable.json`, nunca en git.
+
+86. **`app.compare` orienta, `app.eval` decide.** Compara contra lo que quedó guardado, que casi siempre leyó el modelo de hoy: le da ventaja y no prueba quién leyó bien.
 
 ## Idioma
 
