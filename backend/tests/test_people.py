@@ -453,3 +453,23 @@ def test_answers_are_not_guessed_at_nor_kept_by_the_browser(client, settled):
         assert headers["cache-control"] == "no-store"
     picture = client.get(f"/api/assets/{PICTURE}", headers=ana).headers
     assert picture["x-content-type-options"] == "nosniff" and "cache-control" in picture
+
+
+def test_second_readings_have_a_limit_per_person(settings, engine, provider, outbox):
+    """Past it the mistake is still shown, with a note, and nobody else is affected."""
+    second = type(provider)()
+    second.model = "strong-model"
+    few = settings.model_copy(update={"monthly_confirmations": 1, "monthly_budget_usd": 50.0})
+    client = TestClient(
+        create_app(few, provider, lambda *mail: outbox.append(mail), confirmer=second)
+    )
+    ana, beto = come_in(client, engine, outbox, ANA), come_in(client, engine, outbox, BETO)
+
+    def warned(me):
+        files = {"image": ("selection.png", png(), "image/png")}
+        body = client.post("/api/check", headers=me, data={"subject": "general"}, files=files)
+        assert body.status_code == 200, body.text
+        return len(body.json()["recognition"]["warnings"])
+
+    assert [warned(ana), warned(ana), warned(beto)] == [0, 1, 0]
+    assert second.calls == 2

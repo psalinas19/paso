@@ -1,6 +1,6 @@
 """Would a cheaper model read as well? Measured on reviews already made.
 
-    python -m app.compare                               # today's model against Haiku 5.5
+    python -m app.compare                               # today's models and Haiku 5.5
     python -m app.compare --limit 5 --effort medium
     python -m app.compare --models claude-haiku-5-5 --from <respaldo.tar.gz>
     python -m app.compare --models openai/gpt-6-luna deepseek/deepseek-v4.1-flash   # OpenRouter
@@ -59,6 +59,11 @@ class Tally:
     failed: list[str] = field(default_factory=list)
     cost_usd: float = 0.0
     latency_ms: int = 0
+
+
+def ours(settings: Settings) -> list[str]:
+    """Today's model, the cheap one and the one that confirms, without the empty ones."""
+    return [m for m in (settings.anthropic_model, CHEAP, settings.anthropic_model_confirm) if m]
 
 
 def has_error(subject: SubjectConfig, steps: list[Step], settings: Settings) -> bool:
@@ -146,7 +151,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="app.compare", description="Compara modelos con tus revisiones guardadas."
     )
-    parser.add_argument("--models", nargs="+", help=f"Por omisión, el de hoy y {CHEAP}.")
+    parser.add_argument("--models", nargs="+", help=f"Por omisión, los de hoy y {CHEAP}.")
     parser.add_argument("--limit", type=int, default=15, help="Cuántas revisiones (15).")
     parser.add_argument(
         "--effort",
@@ -168,7 +173,7 @@ def run(db: Session, images: Path, args: argparse.Namespace, settings: Settings)
         console.print("[yellow]No hay revisiones guardadas con su imagen.[/yellow]")
         return 1
 
-    models = list(dict.fromkeys(args.models or [settings.anthropic_model, CHEAP]))
+    models = list(dict.fromkeys(args.models or ours(settings)))
     most = most_it_can_cost(models, len(checks))
     console.print(
         f"{len(checks)} revisiones × {', '.join(models)}. "

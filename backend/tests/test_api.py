@@ -718,6 +718,7 @@ def test_the_notebook_can_ask_for_speed_and_the_client_is_reused(settings, monke
         return inner
 
     monkeypatch.setattr("app.api.main.build_provider", fake_build)
+    settings = settings.model_copy(update={"anthropic_model_confirm": ""})
     client = TestClient(create_app(settings))  # no provider injected: the real path
 
     first = post_check(client, data={"subject": "general", "effort": "low"})
@@ -730,6 +731,95 @@ def test_the_notebook_can_ask_for_speed_and_the_client_is_reused(settings, monke
     assert built == ["low", "medium", None]
     assert post_check(client, data={"subject": "general", "effort": "max"}).status_code == 422
     assert built == ["low", "medium", None]
+
+
+# --- a second reading before showing a mistake (ADR 0027) ----------------------
+
+
+class SecondReader(FakeProvider):
+    model = "strong-model"
+
+
+RIGHT = [
+    mkstep("s1", "Eq(2*x + 4, 10)", K.EQUATION, R.GIVEN),
+    mkstep("s2", "Eq(2*x, 6)", K.EQUATION, R.EQUIVALENT, ("s1",)),
+    mkstep("s3", "Eq(x, 3)", K.EQUATION, R.EQUIVALENT, ("s2",)),
+]
+
+
+@pytest.fixture
+def second():
+    return SecondReader()
+
+
+@pytest.fixture
+def twice(settings, provider, second):
+    return TestClient(create_app(settings, provider, confirmer=second))
+
+
+def test_a_mistake_that_was_a_bad_reading_is_never_shown(twice, settings, second):
+    second.page = RIGHT
+    body = post_check(twice).json()
+
+    assert "error" not in statuses(body).values()
+    assert body["recognition"]["model"] == "strong-model"
+    assert body["recognition"]["warnings"] == []
+    assert body["cost_usd"] == pytest.approx(0.10)  # both readings count
+    with Session(make_engine(settings.resolved_database_url)) as db:
+        logged = [(u.endpoint, u.model) for u in db.exec(select(UsageLog)).all()]
+        assert db.exec(select(Check)).one().model == "strong-model"
+    assert logged == [("check", "fake-model"), ("confirm", "strong-model")]
+
+
+def test_a_real_mistake_is_confirmed_and_shown(twice, second):
+    body = post_check(twice).json()
+    assert "error" in statuses(body).values() and second.calls == 1
+    assert body["recognition"]["warnings"] == []
+
+
+def test_a_page_without_mistakes_is_read_once(twice, provider, second):
+    provider.page = RIGHT
+    post_check(twice)
+    assert (provider.calls, second.calls) == (1, 0)
+
+
+def test_when_nobody_can_confirm_the_review_is_kept_and_says_so(twice, second, monkeypatch):
+    def down(*_):
+        raise ProviderError("saturado")
+
+    monkeypatch.setattr(second, "extract_steps", down)
+    body = post_check(twice).json()
+    assert "error" in statuses(body).values()
+    assert "No pude confirmar" in body["recognition"]["warnings"][-1]
+
+
+def test_a_second_reading_that_finds_nothing_does_not_erase_the_first(twice, second):
+    second.page = [mkstep("s1", None, K.TEXT, R.GIVEN)]
+    body = post_check(twice).json()
+    assert len(body["recognition"]["steps"]) == 3
+    assert "No pude confirmar" in body["recognition"]["warnings"][-1]
+    assert body["cost_usd"] == pytest.approx(0.10)  # asked for, and paid
+
+
+def test_the_strong_model_is_asked_by_name_and_can_be_turned_off(settings, monkeypatch):
+    built = []
+
+    def fake_build(chosen, effort=None):
+        built.append((chosen.anthropic_model, effort))
+        reader = FakeProvider()
+        reader.model = chosen.anthropic_model
+        return reader
+
+    monkeypatch.setattr("app.api.main.build_provider", fake_build)
+    post_check(TestClient(create_app(settings)), data={"subject": "general", "effort": "low"})
+    assert built == [("claude-haiku-5-5", "low"), ("claude-sonnet-5-5", "low")]
+
+    built.clear()
+    for update in ({"anthropic_model_confirm": ""}, {"anthropic_model": "claude-sonnet-5-5"}):
+        off = settings.model_copy(update={**update, "recognition_cache_enabled": False})
+        body = post_check(TestClient(create_app(off))).json()
+        assert body["recognition"]["warnings"] == []  # off on purpose: nothing to excuse
+    assert len(built) == 2
 
 
 # --- chat about a review (phase 3) --------------------------------------------

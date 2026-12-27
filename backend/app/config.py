@@ -31,7 +31,13 @@ class Settings(BaseSettings):
     anthropic_api_key: str = ""
     #: A name with a slash, like `openai/gpt-6-luna`, is a model of another company
     #: and goes through OpenRouter with the key below.
-    anthropic_model: str = "claude-sonnet-5-5"
+    anthropic_model: str = "claude-haiku-5-5"
+    #: Reads a page again when the model above finds a mistake in it, before the
+    #: student is told: a false error is the worst failure (ADR 0027). Empty = off.
+    anthropic_model_confirm: str = "claude-sonnet-5-5"
+    #: With accounts, second readings one person gets in a month. Past it, a
+    #: mistake is shown with a note saying it was not confirmed.
+    monthly_confirmations: int = Field(default=30, ge=0)
     openrouter_api_key: str = ""
     #: How hard the model thinks before answering: low, medium, high, xhigh or
     #: max. Empty leaves the API default (high). Lower is faster and cheaper;

@@ -128,6 +128,7 @@ frontend/ios/                 proyecto de Xcode generado por Capacitor; PencilPl
 | [0024](docs/decisions/0024-privacidad-y-servidor.md) | Permiso antes de la IA, borrar también de los respaldos, varios verificadores, revisión de seguridad, servidor de estudiantes |
 | [0025](docs/decisions/0025-pulido.md) | Pulido: barra que no cambia, paneles que hacen lugar, hoja en mosaicos, movimiento, carga por partes |
 | [0026](docs/decisions/0026-otros-modelos.md) | Modelos de otras empresas por OpenRouter; examen universitario que califica el código |
+| [0027](docs/decisions/0027-haiku-con-segunda-lectura.md) | Haiku lee; Sonnet vuelve a leer antes de mostrar un error; límite mensual por persona |
 
 ## Reglas que no son obvias en el código
 
@@ -237,6 +238,7 @@ frontend/ios/                 proyecto de Xcode generado por Capacitor; PencilPl
 
 86. **`app.compare` orienta, `app.eval` decide.** Compara contra lo que quedó guardado, que casi siempre leyó el modelo de hoy: le da ventaja y no prueba quién leyó bien.
 87. **La clave de `evaluation/exam.yaml` se calcula, no se escribe de memoria**: un problema nuevo entra también en `tests/test_exam.py`, resuelto por otro camino. Con cuentas encendidas, `build_provider` rechaza un modelo de otra empresa porque el aviso de privacidad nombra a Anthropic: se cambia primero el aviso.
+88. **Lee Haiku y Sonnet confirma** (`read_again` en `app/api/main.py`): ningún `error` de una lectura barata llega al alumno sin segunda lectura o sin el aviso de que faltó. Una ruta nueva que lea una hoja y emita veredictos hace lo mismo. El cambio a Haiku lo decidió el usuario sin medir: `app.compare` y `app.eval` siguen pendientes.
 
 ## Idioma
 

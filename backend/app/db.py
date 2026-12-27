@@ -152,6 +152,10 @@ class NotebookBackup(Owned, table=True):
     updated_at: datetime = Field(default_factory=_now, index=True)
 
 
+#: How a second reading is written down in the usage log.
+CONFIRM = "confirm"
+
+
 class UsageLog(Owned, table=True):
     """One paid call. The monthly budget is enforced from this table."""
 
@@ -278,6 +282,15 @@ def month_start(now: datetime | None = None) -> datetime:
     """First instant of the current calendar month, in UTC."""
     now = now or _now()
     return now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+
+
+def confirmations(session: Session, now: datetime | None = None) -> int:
+    """Second readings this month, of whoever the session belongs to."""
+    return session.exec(
+        select(func.count())
+        .select_from(UsageLog)
+        .where(UsageLog.endpoint == CONFIRM, UsageLog.created_at >= month_start(now))
+    ).one()
 
 
 def month_spend(session: Session, now: datetime | None = None, everyone: bool = False) -> float:

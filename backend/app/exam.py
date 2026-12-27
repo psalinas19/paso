@@ -30,7 +30,7 @@ from rich.markup import escape
 from rich.table import Table
 
 from app.cli_common import MissingApiKeyError, build_provider, prices_of
-from app.compare import CHEAP, most_it_can_cost
+from app.compare import CHEAP, most_it_can_cost, ours
 from app.config import APP_DIR, PROMPTS_DIR, Settings, get_settings
 from app.llm.base import PromptSpec, ProviderError
 from app.llm.openrouter import is_openrouter
@@ -252,7 +252,7 @@ def pick(asked: list[str] | None, settings: Settings, console: Console) -> list[
         prices_of(asked)
         return list(dict.fromkeys(asked))
     models = []
-    for model in dict.fromkeys([settings.anthropic_model, *CANDIDATES]):
+    for model in dict.fromkeys([*ours(settings), *CANDIDATES]):
         key = settings.openrouter_api_key if is_openrouter(model) else settings.anthropic_api_key
         if not key:
             console.print(f"[yellow]Sin {model}: falta su clave en el .env.[/yellow]")

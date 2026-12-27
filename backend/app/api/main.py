@@ -58,12 +58,14 @@ from app.cli_common import MissingApiKeyError, build_provider
 from app.config import Settings, get_settings
 from app.credits import NotEnough, Purse, balance
 from app.db import (
+    CONFIRM,
     AuthSession,
     ChatMessage,
     Check,
     Exercise,
     Report,
     UsageLog,
+    confirmations,
     current_steps,
     dump_steps,
     make_engine,
@@ -86,6 +88,7 @@ from app.schemas import (
     StepRelation,
     Usage,
     VerificationResult,
+    VerificationStatus,
 )
 from app.search import index_if_empty, reindex
 from app.subjects.loader import SubjectConfig, SubjectNotFoundError, load_subject_cached
@@ -103,6 +106,11 @@ EFFORTS = frozenset({"low", "medium", "high"})
 
 #: A selection is a PNG of pen strokes on white; a few hundred KB is typical.
 MAX_UPLOAD_BYTES = 8 * 1024 * 1024
+#: Said under a review whose mistake nobody read twice.
+NOT_CONFIRMED = (
+    "No pude confirmar este error con una segunda lectura: antes de corregir, "
+    "revisa que la transcripción diga lo que escribiste."
+)
 MAX_STROKES_BYTES = 40 * 1024 * 1024
 
 
@@ -211,8 +219,9 @@ def create_app(
     settings: Settings | None = None,
     provider: LLMProvider | None = None,
     mailer: Mailer | None = None,
+    confirmer: LLMProvider | None = None,
 ) -> FastAPI:
-    """Build the app. Tests pass their own settings, a fake provider and a fake mailer."""
+    """Build the app. Tests pass their own settings, fake providers and a fake mailer."""
     settings = settings or get_settings()
     if settings.accounts_enabled:
         # The cache of readings knows nothing about people.
@@ -372,21 +381,23 @@ def create_app(
                 "o espera al mes siguiente.",
             )
 
-    # One client per effort level, kept for the life of the server: building a
+    # One client per model and effort level, kept for the life of the server: building a
     # new one for every request also opened a new connection every time.
-    providers: dict[str | None, LLMProvider] = {}
+    providers: dict[tuple[str, str | None], LLMProvider] = {}
 
-    def model(effort: str | None = None) -> LLMProvider:
+    def model(effort: str | None = None, name: str | None = None) -> LLMProvider:
         if effort is not None and effort not in EFFORTS:
             raise HTTPException(422, "La velocidad pedida no existe. Usa low, medium o high.")
         if provider is not None:
             return provider
-        if effort not in providers:
+        name = name or settings.anthropic_model
+        if (name, effort) not in providers:
+            chosen = settings.model_copy(update={"anthropic_model": name})
             try:
-                providers[effort] = build_provider(settings, effort)
+                providers[name, effort] = build_provider(chosen, effort)
             except MissingApiKeyError as exc:
                 raise HTTPException(503, str(exc)) from exc
-        return providers[effort]
+        return providers[name, effort]
 
     def charge(db: Session, endpoint: str, usage: Usage | None) -> float:
         """Record one paid call; returns its cost."""
@@ -424,7 +435,10 @@ def create_app(
         key = hold(db, action, ref)
 
         def settle_up(*usages: Usage | None) -> float:
-            cost = sum(charge(db, action, usage) for usage in usages)
+            cost = sum(
+                charge(db, CONFIRM if usage and usage.endpoint == CONFIRM else action, usage)
+                for usage in usages
+            )
             if key:
                 asked = any(usage is not None and not usage.cache_hit for usage in usages)
                 (purse.spend if asked else purse.let_go)(db, key)
@@ -543,6 +557,36 @@ def create_app(
                 strokes = raw.decode("utf-8", errors="replace")
             return new_check(db, check_id, image, subject, strokes, effort, exercise_id)
 
+    def read_again(
+        db: Session,
+        path: Path,
+        subject: SubjectConfig,
+        effort: str | None,
+        first: RecognitionResult,
+        verdicts: VerificationResult,
+    ) -> tuple[RecognitionResult, VerificationResult, Usage | None]:
+        """Before telling a student that a line is wrong, have the stronger model
+        read the page too: a cheap reading that slips makes a mistake nobody wrote
+        (ADR 0027). Its reading is the one that stays. The review is never lost
+        over this: if it cannot be done, the mistake is shown and says so."""
+        name = settings.anthropic_model_confirm.strip()
+        off = confirmer is None and (provider is not None or name in ("", first.model))
+        if off or not verdicts.count(VerificationStatus.ERROR):
+            return first, verdicts, None
+        usage = None
+        if not settings.accounts_enabled or confirmations(db) < settings.monthly_confirmations:
+            try:
+                again = recognize(path, subject, confirmer or model(effort, name), settings)
+                if again.usage:
+                    usage = again.usage.model_copy(update={"endpoint": CONFIRM})
+                if any(step.is_symbolic for step in again.steps):
+                    with verifiers.borrow() as worker:
+                        return again, verify_recognition(subject, again, worker=worker), usage
+            except (ProviderError, HTTPException):
+                pass
+        noted = first.model_copy(update={"warnings": [*first.warnings, NOT_CONFIRMED]})
+        return noted, verdicts, usage
+
     def new_check(
         db: Session,
         check_id: str,
@@ -585,8 +629,13 @@ def create_app(
             with verifiers.borrow() as worker:
                 verification = verify_recognition(subject_config, recognition, worker=worker)
             verifying = time.perf_counter() - started
+            usages = [recognition.usage]
+            recognition, verification, again = read_again(
+                db, path, subject_config, effort, recognition, verification
+            )
+            usages.append(again)
 
-            cost = charged(recognition.usage)
+            cost = charged(*usages)
             row = Check(
                 id=check_id,
                 subject=subject_config.slug,
@@ -602,7 +651,7 @@ def create_app(
             progress = settle(db, row, recognition.steps, verification)
             reindex(db, row)
             db.commit()
-            reading = recognition.usage.latency_ms if recognition.usage and cost else 0
+            reading = sum(u.latency_ms for u in usages if u and not u.cache_hit)
             return respond(db, row, cost, reading, verifying, progress)
 
     @app.post("/api/plot", dependencies=auth)

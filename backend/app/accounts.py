@@ -344,11 +344,16 @@ def _ready(settings: Settings) -> int:
     kept += 31 * settings.backup_keep_months
     last = read_status(settings)
     hosts = [origin for origin in settings.origins if "localhost" in origin and "://" in origin]
+    models = (
+        settings.anthropic_model,
+        settings.anthropic_model_chat,
+        settings.anthropic_model_confirm,
+    )
     checks = [
         (settings.accounts_enabled, "Cuentas encendidas", "falta ACCOUNTS_ENABLED=true"),
         (bool(settings.anthropic_api_key), "Clave de Anthropic", "falta ANTHROPIC_API_KEY"),
         (
-            "/" not in settings.anthropic_model + settings.anthropic_model_chat,
+            "/" not in "".join(models),
             "El modelo es el que dice el aviso de privacidad",
             "el aviso dice Anthropic: usa un modelo suyo o cambia el aviso",
         ),
